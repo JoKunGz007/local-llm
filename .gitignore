@@ -1,0 +1,16 @@
+# Real personal data: never commit (screenshots, OCR output, ground truth with real values)
+data/
+**/out/
+**/ground_truth/
+*.jpg
+*.jpeg
+*.png
+*.webp
+*.heic
+
+# Models and environments
+models/
+.venv/
+__pycache__/
+*.gguf
+*.safetensors

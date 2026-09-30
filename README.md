@@ -1,0 +1,23 @@
+# local-llm
+
+What can models running on this laptop actually do, measured rather than guessed?
+
+## Hardware (read 2026-09-30)
+- Lenovo 82RD, Ryzen 7 6800H (8C/16T), 15.2 GB RAM, Windows 11 Home
+- RTX 3070 Laptop, **8 GB VRAM**, driver 546.92
+- 8 GB fits a ~3B vision-language model at full precision, or a ~7B one at about 4-bit.
+
+## Layout
+- `experiments/<name>/`: one folder per question, each with its own `PLAN.md` and results.
+  A result on one subject doesn't carry over to another.
+- `data/`: real inputs. **Gitignored.**
+- `models/`: downloaded weights. Gitignored.
+
+## Experiments
+| Experiment | Question | Status |
+|---|---|---|
+| [thai-ocr](experiments/thai-ocr/PLAN.md) | Can a local engine match Google Vision on Thai banking and shopping screenshots? | not started |
+
+## Privacy
+The screenshots in `data/` are real. No image, OCR text, amount, account digit or reference goes into
+a commit, doc or screenshot. Commit only aggregate numbers (fields correct, seconds, VRAM).
