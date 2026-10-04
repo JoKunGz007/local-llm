@@ -18,6 +18,11 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).parent
+# Keep model weights on D: in the repo's gitignored models/, not under the user profile on C:
+MODELS = HERE.parents[1] / "models"
+os.environ.setdefault("EASYOCR_MODULE_PATH", str(MODELS / "easyocr"))
+os.environ.setdefault("PADDLE_PDX_CACHE_HOME", str(MODELS / "paddlex"))
+os.environ.setdefault("HF_HOME", str(MODELS / "huggingface"))
 IMAGES = HERE.parents[1] / "data" / "receipts_sample"
 FOLDER = {"slips": "", "cards": "line", "seven": "7-11", "lineman": "food_delivery/lineman"}
 

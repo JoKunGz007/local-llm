@@ -22,10 +22,14 @@ FIELDS = {
 # fields a field-level measure cares about most: the digits
 DIGITS = {"amount", "fee", "balance", "date", "time", "reference", "from_account", "to_account", "own_account",
           "receipt_no", "net", "subtotal", "tid", "order_no", "datetime", "food", "delivery_fee", "total"}
+# fields the finance app actually reads from OCR text: lib/slip-ocr.ts reads only the amount and the
+# printed date; the reference comes from the slip's QR and accounts are never read (checked 2026-10-04)
+APP = {"slips": {"amount", "date"}}
 
 
 def norm(s: str) -> str:
-    return re.sub(r"[\s,฿]", "", s)
+    # casefold: the key masks account digits as both x and X, and case never decides a value here
+    return re.sub(r"[\s,฿]", "", s).casefold()
 
 
 def pieces(field, value):
@@ -37,9 +41,9 @@ def pieces(field, value):
 
 for engine in sys.argv[1:]:
     print(f"\n{engine}  (proxy: value appears in the image's text)")
-    print(f"  {'subject':8} {'all fields':>14} {'digit fields':>14}")
+    print(f"  {'subject':8} {'all fields':>14} {'digit fields':>14} {'app fields':>14}")
     for subject, fields in FIELDS.items():
-        found = total = dfound = dtotal = 0
+        found = total = dfound = dtotal = afound = atotal = 0
         missing_files = 0
         for line in (HERE / "ground_truth" / f"{subject}.jsonl").read_text(encoding="utf-8").splitlines():
             row = json.loads(line)
@@ -56,6 +60,8 @@ for engine in sys.argv[1:]:
                     found += hit; total += 1
                     if f in DIGITS:
                         dfound += hit; dtotal += 1
+                    if f in APP.get(subject, ()):
+                        afound += hit; atotal += 1
         pct = lambda a, b: f"{a}/{b} {100 * a / b:3.0f}%" if b else "-"
         extra = f"  ({missing_files} rows without output)" if missing_files else ""
-        print(f"  {subject:8} {pct(found, total):>14} {pct(dfound, dtotal):>14}{extra}")
+        print(f"  {subject:8} {pct(found, total):>14} {pct(dfound, dtotal):>14} {pct(afound, atotal):>14}{extra}")

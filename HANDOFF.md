@@ -4,6 +4,10 @@
 run on CPU over all 71 images. On the proxy score PaddleOCR leads on every subject. Next: why it misses
 slip fields, then the real measure in the finance repo.
 
+**Also 2026-10-04:** slip-miss investigation done (half were a scoring case bug, now fixed); LINE MAN is the
+OCR subject that matters (D-007); categorisation experiment planned and deferred (D-008). CUDA 12.6 GPU wheels
+downloading; install and GPU timing next.
+
 ## Read in this order
 1. [CLAUDE.md](CLAUDE.md): rules (real data stays local; commits need the owner's yes; subagent routing).
 2. [README.md](README.md): hardware, layout, experiment index.
@@ -20,4 +24,4 @@ slip fields, then the real measure in the finance repo.
 - **Downloads folder:** `lineman.checked.json`, `seven_items.checked.json` are merged; the old
   `slips.checked.json` (2026-09-30) is empty and obsolete. All can be deleted by the owner.
 - **Local, not in git:** `.venv/easyocr`, `.venv/paddle` (Python 3.13), `logs/`, `experiments/thai-ocr/ground_truth/`,
-  `experiments/thai-ocr/out/`, model weights in `~/.EasyOCR` and `~/.paddlex`.
+  `experiments/thai-ocr/out/`, model weights in `models/` (moved off C: 2026-10-04; `ocr_run.py` sets `EASYOCR_MODULE_PATH`, `PADDLE_PDX_CACHE_HOME`, `HF_HOME`). CUDA 12.6 wheels downloading to `.venv/wheels/` (`fetch.sh`); empty venvs `.venv/easyocr-gpu`, `.venv/paddle-gpu` wait for them.

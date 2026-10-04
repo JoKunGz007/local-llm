@@ -66,3 +66,20 @@ by the page's A shortcut while that field had focus (reverted; fields are now re
 So LINE MAN was 140/140. The owner's `items` check on 7-Eleven found 2 more Thai misreads (3 rows: one item
 spelling on one receipt, one consonant on a receipt captured twice). The owner checked numbers closely and
 only glanced over item text, so 7-Eleven item text is the least certain part of the key.
+
+## D-007 · 2026-10-04 · LINE MAN screenshots are the main OCR job
+Why: the owner says they now rarely import bank slips. Statements and 7-Eleven tax invoices arrive as PDF files
+(a text layer, not OCR), and 7-Eleven app screenshots are occasional, since the emailed invoice is more detailed.
+The screenshot they import most is LINE MAN.
+Consequence: when choosing an engine and judging speed, LINE MAN counts most. Slips and 7-Eleven receipts stay in
+the key as secondary checks; no more effort goes into slip-only fixes (such as the one SCB amount Paddle missed).
+LINE bank notification cards (`cards`) are covered by the statement PDFs too, so they are secondary like slips.
+Statement PDFs and 7-Eleven invoices are already handled in the finance repo; nothing for this repo to do.
+
+## D-008 · 2026-10-04 · Second experiment: transaction categorisation
+Why: the owner wants finance-app task 25's automatic half (categorise transactions with a local LLM). D-090
+there says to measure before building, with keyword rules as the baseline; that measuring belongs here (D-001).
+No answer key exists (nothing categorised yet), so the owner sets the category list and checks a Claude-drafted
+sample, as with the OCR key. Plan: `experiments/categorise/PLAN.md`.
+Noted for the finance repo: the owner is fine with the hosted app calling a model on the laptop, which reverses
+D-090's "desk job" there; that build choice (tunnel, auth, laptop on) is the finance repo's to record.

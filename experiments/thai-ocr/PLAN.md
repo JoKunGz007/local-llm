@@ -121,24 +121,29 @@ as `ground_truth/<subject>.draft.jsonl`. How the key was made: D-003; how it was
 
 **Engines** (D-004): CPU builds. EasyOCR 1.7.2 / torch 2.14.0+cpu in `.venv/easyocr`; PaddleOCR 3.7.0 /
 paddlepaddle 3.3.1 in `.venv/paddle` (PP-OCRv5 server det + `th_PP-OCRv5_mobile_rec`, oneDNN off, see GOTCHAS).
-Weights cached. GPU builds not installed.
+Weights cached in `models/` on D:. GPU builds not installed.
 
-**Proxy result, 2026-10-04** (`score_proxy.py easyocr paddle`, against the checked key; all fields):
+**Proxy result, 2026-10-04** (`score_proxy.py easyocr paddle`, against the checked key; case-insensitive since
+2026-10-04, because the key masks account digits as both x and X). "App fields" = what the finance app reads from
+OCR text; for slips that is only amount and date (`lib/slip-ocr.ts`; reference comes from the QR, accounts unread).
 
-| Subject | EasyOCR | PaddleOCR |
-|---|---|---|
-| slips | 91/143 (64%) | 121/143 (85%) |
-| cards | 118/159 (74%) | 154/159 (97%) |
-| seven | 357/390 (92%) | 387/390 (99%) |
-| lineman | 55/70 (79%) | 70/70 (100%) |
+| Subject | EasyOCR all | PaddleOCR all | EasyOCR app fields | PaddleOCR app fields |
+|---|---|---|---|---|
+| slips | 109/143 (76%) | 132/143 (92%) | 42/46 (91%) | 45/46 (98%) |
+| cards | 155/159 (97%) | 155/159 (97%) | – | – |
+| seven | 358/390 (92%) | 387/390 (99%) | – | – |
+| lineman | 63/70 (90%) | 70/70 (100%) | – | – |
+
+Paddle's slip misses (2026-10-04, counts only): 6 references with one Latin letter/digit swap, 4 accounts with the
+last digit misread, and 1 amount never detected (SCB slip: the label was found, no box drawn on the short figure
+at the right of its row). The app shows a crop of label + value (D-087 there), so that slip falls back to typing.
 
 CPU median seconds per image: EasyOCR 12–25 s; PaddleOCR 24–27 s on receipts and ~121 s on cards screenshots
 (6 threads, oneDNN off; EasyOCR ran on all cores while sharing the machine). Not a timing result; that waits
 for the GPU (D-004).
 
-**Remaining, in order**
-1. Find why PaddleOCR misses 22 slip fields (which fields, and whether it is detection, recognition or
-   line merging). Good first job for `llm-investigator`.
+**Remaining, in order** (LINE MAN weighs most, D-007)
+1. ~~Why PaddleOCR misses slip fields~~ done 2026-10-04 (above).
 2. Owner pastes `FINANCE_REQUEST.md` into a finance-repo session; run its harness for the real per-subject tables,
    with Vision's cached LINE MAN words as the baseline. Report owner-checked rows separately (D-006).
 3. GPU builds (resumable download), then seconds and peak VRAM on the RTX 3070.
