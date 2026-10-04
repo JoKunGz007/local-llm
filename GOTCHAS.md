@@ -54,3 +54,9 @@ glyph segmentation of a crop) or against an engine's text, not by looking again.
 A single-letter shortcut typed into a focused text box silently changed a value and, because editing ticks a
 field, saved it as a correction. Fields are now read-only until double-clicked, and saved progress is keyed by
 a hash of the data. When merging any checked file, diff it against the draft and inspect every change.
+
+## Paddle GPU warns about cuDNN 9.5 vs 9.9 (2026-10-05)
+paddlepaddle-gpu 3.3.1 (cu126) pins `nvidia-cudnn-cu12==9.5.1.17` from PyPI but was built against 9.9, so every
+run logs "may cause serious incompatible bug". Scores were identical to CPU on all 71 images, so it is left as
+is. If a GPU run ever disagrees with CPU, upgrade that one package first. The install also pulls ~1.5 GB of
+`nvidia-*` wheels from PyPI; set `PIP_CACHE_DIR` to D: (`.venv/pip-cache`) so they don't land on C:.

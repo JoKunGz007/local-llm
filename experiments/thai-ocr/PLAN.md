@@ -121,7 +121,8 @@ as `ground_truth/<subject>.draft.jsonl`. How the key was made: D-003; how it was
 
 **Engines** (D-004): CPU builds. EasyOCR 1.7.2 / torch 2.14.0+cpu in `.venv/easyocr`; PaddleOCR 3.7.0 /
 paddlepaddle 3.3.1 in `.venv/paddle` (PP-OCRv5 server det + `th_PP-OCRv5_mobile_rec`, oneDNN off, see GOTCHAS).
-Weights cached in `models/` on D:. GPU builds not installed.
+Weights cached in `models/` on D:. GPU builds (2026-10-05, CUDA 12.6 on driver 546.92 / CUDA 12.3): torch
+2.14.0+cu126 in `.venv/easyocr-gpu`, paddlepaddle-gpu 3.3.1 cu126 in `.venv/paddle-gpu`; `--gpu` writes `out/<engine>-gpu/`.
 
 **Proxy result, 2026-10-04** (`score_proxy.py easyocr paddle`, against the checked key; case-insensitive since
 2026-10-04, because the key masks account digits as both x and X). "App fields" = what the finance app reads from
@@ -139,12 +140,22 @@ last digit misread, and 1 amount never detected (SCB slip: the label was found, 
 at the right of its row). The app shows a crop of label + value (D-087 there), so that slip falls back to typing.
 
 CPU median seconds per image: EasyOCR 12–25 s; PaddleOCR 24–27 s on receipts and ~121 s on cards screenshots
-(6 threads, oneDNN off; EasyOCR ran on all cores while sharing the machine). Not a timing result; that waits
-for the GPU (D-004).
+(6 threads, oneDNN off; EasyOCR ran on all cores while sharing the machine).
+
+**GPU result, 2026-10-05** (RTX 3070 Laptop, all 71 images, first image excluded as warm-up). Proxy scores are
+identical to CPU for Paddle on every subject; EasyOCR differs by one LINE MAN field (64 vs 63 of 70).
+
+| Subject | PaddleOCR median / max | EasyOCR median / max |
+|---|---|---|
+| lineman | 0.29 s / 0.32 s | 1.12 s / 1.42 s |
+| slips | 0.26 s / 0.50 s | 0.71 s / 1.84 s |
+| seven | 0.33 s / 0.36 s | 1.68 s / 1.77 s |
+| cards | 0.46 s / 0.55 s | 1.36 s / 2.13 s |
+| peak VRAM | 1,827 MB | 2,960 MB |
 
 **Remaining, in order** (LINE MAN weighs most, D-007)
 1. ~~Why PaddleOCR misses slip fields~~ done 2026-10-04 (above).
 2. Owner pastes `FINANCE_REQUEST.md` into a finance-repo session; run its harness for the real per-subject tables,
    with Vision's cached LINE MAN words as the baseline. Report owner-checked rows separately (D-006).
-3. GPU builds (resumable download), then seconds and peak VRAM on the RTX 3070.
+3. ~~GPU builds, then seconds and peak VRAM~~ done 2026-10-05 (above).
 4. Typhoon OCR / Qwen-VL candidates, counting the parser work their text-only output needs.

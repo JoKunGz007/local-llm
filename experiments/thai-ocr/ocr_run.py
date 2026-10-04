@@ -1,10 +1,10 @@
 """Run one OCR engine over every image in the answer key and save OcrWord[] JSON per image.
 
 Usage (run with that engine's venv):
-  .venv/easyocr/Scripts/python experiments/thai-ocr/ocr_run.py easyocr [--gpu]
-  .venv/paddle/Scripts/python  experiments/thai-ocr/ocr_run.py paddle  [--gpu]
+  .venv/easyocr/Scripts/python experiments/thai-ocr/ocr_run.py easyocr    (GPU: .venv/easyocr-gpu, --gpu)
+  .venv/paddle/Scripts/python  experiments/thai-ocr/ocr_run.py paddle     (GPU: .venv/paddle-gpu, --gpu)
 
-Writes out/<engine>/<subject>/<image>.json (gitignored) in the finance app's contract,
+Writes out/<engine>[-gpu]/<subject>/<image>.json (gitignored) in the finance app's contract,
   [{"text", "left", "top", "right", "bottom"}, ...]
 plus out/<engine>/timing.json. Prints only counts, seconds and peak VRAM, never text.
 --resume skips images whose JSON already exists (timing then covers only the new ones).
@@ -81,7 +81,8 @@ elif engine == "paddle":
 else:
     sys.exit(f"unknown engine {engine}")
 
-out = HERE / "out" / engine
+# GPU runs get their own folder so they never overwrite the CPU results; score it as `<engine>-gpu`
+out = HERE / "out" / (f"{engine}-gpu" if gpu else engine)
 timing, first = {}, True
 for subject, path in images():
     dest = out / subject / f"{path.name}.json"
