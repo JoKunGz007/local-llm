@@ -6,7 +6,8 @@ slip fields, then the real measure in the finance repo.
 
 **Also 2026-10-04:** slip-miss investigation done (half were a scoring case bug, now fixed); LINE MAN is the
 OCR subject that matters (D-007); categorisation experiment planned and deferred (D-008). GPU builds installed
-2026-10-05: PaddleOCR ~0.3 s per LINE MAN image on the RTX 3070 (CPU ~25 s), same proxy scores as CPU.
+2026-10-05: PaddleOCR ~0.3 s per LINE MAN image on the RTX 3070 (CPU ~25 s). Real measure (finance parsers):
+keep Vision; Paddle 48/56 LINE MAN digit fields (6/7 orders, 0 wrong) vs Vision 56/56; 7-Eleven 16/117.
 
 ## Read in this order
 1. [CLAUDE.md](CLAUDE.md): rules (real data stays local; commits need the owner's yes; subagent routing).

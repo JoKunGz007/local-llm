@@ -20,6 +20,9 @@ Inputs:
 - `local-llm/experiments/thai-ocr/ground_truth/<subject>.jsonl`: one row per image (per card for `cards`),
   with field values as printed. Rows whose `layout` starts with `excluded:` are the in-app lists.
 
+**LINE MAN matters most** (I mostly import LINE MAN screenshots now); do it first and report it first.
+Engines with output: `easyocr`, `paddle` (CPU), `easyocr-gpu`, `paddle-gpu`.
+
 Per subject, run what the shipped path runs:
 - slips: `proposeAmount` / `locateAmount` per bank, and `readPrintedDate`.
 - cards: `findCards` + `locateCardFields` + `readCardDirection` per layout.
@@ -35,4 +38,4 @@ refusals, and receipts or orders read complete. Counts only, no values. Write pe
 gitignored file under `.runtime/` for me to look at.
 
 Invocation should be one command I can re-run after each new engine, e.g.
-`npx tsx .runtime/local-ocr-compare.harness.ts easyocr paddle vision`.
+`npx tsx .runtime/local-ocr-compare.harness.ts paddle-gpu paddle easyocr vision`.

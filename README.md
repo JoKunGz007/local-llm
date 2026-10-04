@@ -16,7 +16,7 @@ What can models running on this laptop actually do, measured rather than guessed
 ## Experiments
 | Experiment | Question | Status |
 |---|---|---|
-| [thai-ocr](experiments/thai-ocr/PLAN.md) | Can a local engine match Google Vision on Thai banking and shopping screenshots? | PaddleOCR leads; ~0.3 s per image on the GPU; real measure (finance parsers) pending |
+| [thai-ocr](experiments/thai-ocr/PLAN.md) | Can a local engine match Google Vision on Thai banking and shopping screenshots? | Real measure done 2026-10-05: keep Vision. Paddle 48/56 LINE MAN digit fields vs Vision 56/56, ~0.3 s/image on GPU; fails 7-Eleven |
 | [categorise](experiments/categorise/PLAN.md) | Can rules plus a local model categorise the owner's bank transactions (finance-app task 25)? | deferred: waits for the owner's categories in the finance app |
 
 ## Privacy

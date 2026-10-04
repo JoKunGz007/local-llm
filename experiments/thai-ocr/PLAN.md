@@ -124,26 +124,46 @@ paddlepaddle 3.3.1 in `.venv/paddle` (PP-OCRv5 server det + `th_PP-OCRv5_mobile_
 Weights cached in `models/` on D:. GPU builds (2026-10-05, CUDA 12.6 on driver 546.92 / CUDA 12.3): torch
 2.14.0+cu126 in `.venv/easyocr-gpu`, paddlepaddle-gpu 3.3.1 cu126 in `.venv/paddle-gpu`; `--gpu` writes `out/<engine>-gpu/`.
 
-**Proxy result, 2026-10-04** (`score_proxy.py easyocr paddle`, against the checked key; case-insensitive since
-2026-10-04, because the key masks account digits as both x and X). "App fields" = what the finance app reads from
-OCR text; for slips that is only amount and date (`lib/slip-ocr.ts`; reference comes from the QR, accounts unread).
+**Real result, 2026-10-05** (finance app's shipped parsers over each engine's `out/`, scored against the checked
+key; harness and full write-up in the finance repo's gitignored `.runtime/local-ocr-compare.*`). Replaces the
+proxy scores (`score_proxy.py`, now only a quick sanity check). Digit fields correct / total; "wrong" = filled
+with a value that differs from the key.
 
-| Subject | EasyOCR all | PaddleOCR all | EasyOCR app fields | PaddleOCR app fields |
-|---|---|---|---|---|
-| slips | 109/143 (76%) | 132/143 (92%) | 42/46 (91%) | 45/46 (98%) |
-| cards | 155/159 (97%) | 155/159 (97%) | – | – |
-| seven | 358/390 (92%) | 387/390 (99%) | – | – |
-| lineman | 63/70 (90%) | 70/70 (100%) | – | – |
+| Subject | PaddleOCR (CPU = GPU) | EasyOCR (CPU / GPU) | Vision (cached words) |
+|---|---|---|---|
+| **lineman**, 7 orders | **48/56**, 0 wrong, 6/7 orders | 0/56, 0/7 orders | **56/56**, 0 wrong, 7/7 |
+| seven, 13 receipts / 21 screenshots | 16/117, 2 wrong, 2/13 complete | 0/117 | 117/117, 13/13 |
+| slips, 23 | 53/59, 0 wrong | 50/59, 0 wrong | no cache |
+| cards, 28 + 2 in-app lists | 96/112, 3 wrong | 97/112 CPU, 94/112 GPU, 3 wrong | no cache |
 
-Paddle's slip misses (2026-10-04, counts only): 6 references with one Latin letter/digit swap, 4 accounts with the
-last digit misread, and 1 amount never detected (SCB slip: the label was found, no box drawn on the short figure
-at the right of its row). The app shows a crop of label + value (D-087 there), so that slip falls back to typing.
+Causes (counts only):
+- **lineman.** Paddle reads all 14 pages; one order is refused as `NEEDS_MORE`. EasyOCR: all 14 pages refused as
+  `NOT_AN_ORDER`, because its Thai model emits Latin text in lower case and the page heading never matches.
+  Text fields (restaurant, dishes, discount names) score poorly for every engine, Vision included (an icon read as
+  text; the app trims a restaurant-name suffix the key keeps), so judge on digit fields.
+- **seven.** Paddle: only 7/21 screenshots pass the header check (branch line fails on 11, receipt-number line
+  on 3), and item lines are not all right even on the 2 receipts read. EasyOCR reads none of the Thai header labels.
+- **slips.** Amount refusals: Paddle `VALUE_NOT_MONEY`×3, `LABEL_NOT_FOUND`×2, `NO_VALUE_BESIDE_LABEL`×1; EasyOCR
+  `LABEL_NOT_FOUND`×3, `VALUE_NOT_MONEY`×2, `DATE_NOT_FOUND`×2. Locating the amount for the crop: 20/23 for every
+  engine. The 5 KBANK slips' two-digit year is refused by design (D-031 there) and left out; reference and accounts
+  aren't scored (QR / not read).
+- **cards.** 27/28 cards found by every engine, both in-app lists correctly yield none; most refusals are balance,
+  date/time and own account not located; the same 3 wrong fills for every engine.
+
+Harness rules worth knowing: a refused order or receipt counts all its fields as refused; words are only trimmed
+(as the app's Vision adapter does), so **an engine adapter must emit one word per box with clean text**; LINE MAN
+orders are scored one order (two screenshots) at a time, since in one 14-screenshot run the app holds back second
+screenshots of orders to the same address by design (Vision then gets 1/7, and Paddle joins 1 order wrongly).
+
+**Verdict (2026-10-05): keep Vision.** Paddle comes close on LINE MAN (48/56 vs 56/56, never a wrong digit) but
+fails 7-Eleven screenshots (16/117). EasyOCR can't read LINE MAN or 7-Eleven at all. Slips and cards have no Vision
+baseline in this run; earlier Vision results are in the baselines table above.
 
 CPU median seconds per image: EasyOCR 12–25 s; PaddleOCR 24–27 s on receipts and ~121 s on cards screenshots
 (6 threads, oneDNN off; EasyOCR ran on all cores while sharing the machine).
 
-**GPU result, 2026-10-05** (RTX 3070 Laptop, all 71 images, first image excluded as warm-up). Proxy scores are
-identical to CPU for Paddle on every subject; EasyOCR differs by one LINE MAN field (64 vs 63 of 70).
+**GPU timing, 2026-10-05** (RTX 3070 Laptop, all 71 images, first image excluded as warm-up). Paddle's parsed
+results are identical on CPU and GPU.
 
 | Subject | PaddleOCR median / max | EasyOCR median / max |
 |---|---|---|
@@ -155,7 +175,9 @@ identical to CPU for Paddle on every subject; EasyOCR differs by one LINE MAN fi
 
 **Remaining, in order** (LINE MAN weighs most, D-007)
 1. ~~Why PaddleOCR misses slip fields~~ done 2026-10-04 (above).
-2. Owner pastes `FINANCE_REQUEST.md` into a finance-repo session; run its harness for the real per-subject tables,
-   with Vision's cached LINE MAN words as the baseline. Report owner-checked rows separately (D-006).
+2. ~~Real per-subject tables from the finance parsers~~ done 2026-10-05 (above). Re-run command is in the finance
+   repo's `.runtime/local-ocr-compare.RESULT.md`.
 3. ~~GPU builds, then seconds and peak VRAM~~ done 2026-10-05 (above).
 4. Typhoon OCR / Qwen-VL candidates, counting the parser work their text-only output needs.
+5. Open: is Paddle's LINE MAN gap (8 digit fields, all in the one `NEEDS_MORE` order) worth closing? It is the
+   only subject the owner still screenshots (D-007), and Paddle never filled a wrong digit there.
