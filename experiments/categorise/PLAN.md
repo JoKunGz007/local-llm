@@ -59,3 +59,5 @@ Runtime: Ollama or llama.cpp, models in `models/` on D:.
 - 2026-10-04: plan written, then deferred. The owner will set up categories in the finance app from their own
   transactions and hand over the answer key from there; that replaces steps 1-2 of "Answer key" above.
   Resume when that key exists: export the transactions, then the rule baseline.
+- 2026-10-05: the owner will message the finance repo first (categories and the key come from there); the next
+  local-llm session picks this experiment up.

@@ -60,3 +60,11 @@ paddlepaddle-gpu 3.3.1 (cu126) pins `nvidia-cudnn-cu12==9.5.1.17` from PyPI but 
 run logs "may cause serious incompatible bug". Scores were identical to CPU on all 71 images, so it is left as
 is. If a GPU run ever disagrees with CPU, upgrade that one package first. The install also pulls ~1.5 GB of
 `nvidia-*` wheels from PyPI; set `PIP_CACHE_DIR` to D: (`.venv/pip-cache`) so they don't land on C:.
+
+## Stopping a background download leaves its loop running (2026-10-04)
+- **Symptom:** a resumable wheel grew past its real size (750 MB for a 552 MB file) after a restart.
+- **Cause:** stopping the Claude background task killed the shell, not the `sh fetch.sh` loop or its `curl`, so two
+  loops appended to one file. Separately, curl's own `--retry` restarts a `-C -` download from zero.
+- **Avoid:** `fetch.sh` now takes a lock dir, retries only in its own loop, and checks the final size against the
+  server's. After stopping a download, kill leftover `sh`/`curl` processes whose command line names `fetch.sh` or `.whl`.
+- **Check:** `tasklist //FI "IMAGENAME eq curl.exe"` shows at most one curl.
