@@ -179,5 +179,26 @@ results are identical on CPU and GPU.
    repo's `.runtime/local-ocr-compare.RESULT.md`.
 3. ~~GPU builds, then seconds and peak VRAM~~ done 2026-10-05 (above).
 4. Typhoon OCR / Qwen-VL candidates, counting the parser work their text-only output needs.
-5. Open: is Paddle's LINE MAN gap (8 digit fields, all in the one `NEEDS_MORE` order) worth closing? It is the
-   only subject the owner still screenshots (D-007), and Paddle never filled a wrong digit there.
+5. ~~Paddle's LINE MAN gap~~ explained and closed on this key 2026-10-05, see "Paddle tuning" below. Next: confirm on
+   LINE MAN screenshots the key has never seen (the setting was picked from 5 trials on these same 7 orders).
+
+**Paddle tuning, 2026-10-05.** The one refused LINE MAN order is a join refusal (`NO_OVERLAP` inside the plan): the
+app joins an order's two screenshots only if a line just above `Menu` reads the same on both, and Paddle dropped
+one Thai combining mark (tone/vowel, char 11 of 23) from that line on one screenshot. Tone marks sit above the
+text line, so the detection box was the suspect. Trials (`ocr_run.py` with `OCR_VARIANT`, `PADDLE_OPTS`,
+`PADDLE_SCALE`; GPU; finance parsers, digit fields correct):
+
+| Trial | LINE MAN digits | orders | wrong | 7-Eleven digits | s/image |
+|---|---|---|---|---|---|
+| baseline (unclip 1.5) | 48/56 | 6/7 | 0 | 16/117 | 0.29 |
+| `text_det_unclip_ratio` 2.0 | 48/56 | 6/7 | 0 | 17/117 | 0.29 |
+| **`text_det_unclip_ratio` 2.5** | **56/56** | **7/7** | **0** | 0/117 | 0.29 |
+| detection side 1280 (max) | 24/56 | 3/7 | 0 | 0/117 | 0.18 |
+| image upscaled 1.5x | 48/56 | 6/7 | 0 | 0/117 | 0.60 |
+| image upscaled 2x | 48/56 | 6/7 | 0 | 0/117 | 1.00 |
+
+Vision on the same key: 56/56, 7/7, 0 wrong; 7-Eleven 117/117. With unclip 2.5 Paddle **ties Vision on LINE MAN**
+(all fields 71/84 vs Vision 69/84; text fields are weak for every engine) but reads no 7-Eleven screenshot at all,
+(cause not checked; looser boxes probably run the receipt's close-set header lines together). Caveats: 7 orders, and the setting was chosen on them, so it
+needs fresh screenshots before it means anything; the app would need per-subject settings (or to know the subject
+before OCR) to keep both. Diagnostic: finance repo `.runtime/lineman-paddle-why.harness.ts` (masked shapes only).

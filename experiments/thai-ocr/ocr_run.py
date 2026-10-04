@@ -30,6 +30,10 @@ engine = sys.argv[1]
 gpu = "--gpu" in sys.argv
 resume = "--resume" in sys.argv
 threads = int(os.environ.get("OCR_THREADS", "6"))
+# Paddle tuning trials: PADDLE_OPTS is JSON passed to PaddleOCR(...), PADDLE_SCALE upscales the image first
+# (boxes are mapped back to the original pixels). Name each trial with OCR_VARIANT; it suffixes the out/ folder.
+variant = os.environ.get("OCR_VARIANT", "")
+subjects = os.environ.get("OCR_SUBJECTS", "").split()
 
 
 def images():
@@ -66,13 +70,22 @@ elif engine == "paddle":
 
     # enable_mkldnn=False: paddlepaddle 3.3.1's oneDNN path fails on PP-OCRv5 under PIR (GOTCHAS.md)
     ocr = PaddleOCR(lang="th", device="gpu" if gpu else "cpu", enable_mkldnn=False, cpu_threads=threads,
-                    use_doc_orientation_classify=False, use_doc_unwarping=False, use_textline_orientation=False)
+                    use_doc_orientation_classify=False, use_doc_unwarping=False, use_textline_orientation=False,
+                    **json.loads(os.environ.get("PADDLE_OPTS", "{}")))
+    scale = float(os.environ.get("PADDLE_SCALE", "1"))
 
     def read(path):
+        source = str(path)
+        if scale != 1:
+            import numpy as np
+            from PIL import Image
+            im = Image.open(path).convert("RGB")
+            im = im.resize((round(im.width * scale), round(im.height * scale)), Image.LANCZOS)
+            source = np.asarray(im)[:, :, ::-1].copy()  # Paddle expects BGR like cv2
         words = []
-        for res in ocr.predict(str(path)):
+        for res in ocr.predict(source):
             for t, p in zip(res["rec_texts"], res["rec_polys"]):
-                words.append({"text": t, **box(p.tolist())})
+                words.append({"text": t, **box((p / scale).tolist())})
         return words
 
     def peak_vram_mb():
@@ -82,9 +95,11 @@ else:
     sys.exit(f"unknown engine {engine}")
 
 # GPU runs get their own folder so they never overwrite the CPU results; score it as `<engine>-gpu`
-out = HERE / "out" / (f"{engine}-gpu" if gpu else engine)
+out = HERE / "out" / ((f"{engine}-gpu" if gpu else engine) + (f"-{variant}" if variant else ""))
 timing, first = {}, True
 for subject, path in images():
+    if subjects and subject not in subjects:
+        continue
     dest = out / subject / f"{path.name}.json"
     if resume and dest.exists():
         continue
