@@ -90,3 +90,56 @@ those files through the real parsers. Don't copy the parsers here, because a cop
 One table per subject (engine × accuracy × seconds × VRAM) and a single-sentence verdict: adopt X for subject
 Y, or keep Vision. If the verdict is to adopt, the change is made in the finance repo as a new
 DECISIONS entry, with its own measurement taken there.
+
+## Progress
+
+Checkpoint 2026-10-04. Both engines run on CPU over all 71 images; proxy scores only (not the measure).
+
+**Subjects as sampled** (the subject name is used in every file name, e.g. `ground_truth/<subject>.jsonl`):
+
+| Subject | Folder | Answer-key rows | Checked by |
+|---|---|---|---|
+| `slips` | top level | 23 | Claude second pass (D-006), 0 changes; references also verified against QR 23/23 |
+| `cards` | `line/` | 30 (28 cards + 2 excluded in-app lists; 13 images) | Claude second pass, 0 changes |
+| `seven` | `7-11/` screenshots (the 2 PDFs are not OCR) | 21 | Claude second pass (TID fixed on 13 rows); owner checked `items` (3 rows fixed) |
+| `lineman` | `food_delivery/lineman/` | 14 (7 orders × 2) | owner, all 140 fields, 0 changes |
+
+Rows carry `_checked` (`owner` / `claude`) and 7-Eleven rows `_owner_fields: ["items"]`. Original drafts are kept
+as `ground_truth/<subject>.draft.jsonl`. How the key was made: D-003; how it was checked: D-006.
+`food_delivery/grab/` (38) and `lineman/notice/` (2) have no baseline and no answer key; out of scope for now.
+
+**Tools** (all in this folder, none print values):
+- `qr_check.py`: decodes each slip's QR and records `qr_reference` beside the hand-read reference.
+- `review_page.py <subject> [fields]`: builds `ground_truth/<subject>[_<fields>]_review.html`; A approves a whole
+  screenshot, fields are read-only until double-clicked; Download saves `<tag>.checked.json`.
+- `second_pass.py tiles|show|compare`: blind re-read tooling used by the review subagents (D-006).
+- `ocr_run.py <engine> [--gpu] [--resume]`: writes `out/<engine>/<subject>/<image>.json` (`OcrWord[]`) plus
+  `timing.json`; 6 CPU threads by default (`OCR_THREADS`). Run one engine at a time.
+- `score_proxy.py <engine>...`: rough early score (value appears in the text). **Not the measure**; the
+  measure is the finance parsers.
+- `FINANCE_REQUEST.md`: the text to paste into a finance-repo session to get the real scoring harness.
+
+**Engines** (D-004): CPU builds. EasyOCR 1.7.2 / torch 2.14.0+cpu in `.venv/easyocr`; PaddleOCR 3.7.0 /
+paddlepaddle 3.3.1 in `.venv/paddle` (PP-OCRv5 server det + `th_PP-OCRv5_mobile_rec`, oneDNN off, see GOTCHAS).
+Weights cached. GPU builds not installed.
+
+**Proxy result, 2026-10-04** (`score_proxy.py easyocr paddle`, against the checked key; all fields):
+
+| Subject | EasyOCR | PaddleOCR |
+|---|---|---|
+| slips | 91/143 (64%) | 121/143 (85%) |
+| cards | 118/159 (74%) | 154/159 (97%) |
+| seven | 357/390 (92%) | 387/390 (99%) |
+| lineman | 55/70 (79%) | 70/70 (100%) |
+
+CPU median seconds per image: EasyOCR 12–25 s; PaddleOCR 24–27 s on receipts and ~121 s on cards screenshots
+(6 threads, oneDNN off; EasyOCR ran on all cores while sharing the machine). Not a timing result; that waits
+for the GPU (D-004).
+
+**Remaining, in order**
+1. Find why PaddleOCR misses 22 slip fields (which fields, and whether it is detection, recognition or
+   line merging). Good first job for `llm-investigator`.
+2. Owner pastes `FINANCE_REQUEST.md` into a finance-repo session; run its harness for the real per-subject tables,
+   with Vision's cached LINE MAN words as the baseline. Report owner-checked rows separately (D-006).
+3. GPU builds (resumable download), then seconds and peak VRAM on the RTX 3070.
+4. Typhoon OCR / Qwen-VL candidates, counting the parser work their text-only output needs.

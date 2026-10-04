@@ -14,3 +14,6 @@ models/
 __pycache__/
 *.gguf
 *.safetensors
+
+# Install and run logs
+logs/

@@ -1,0 +1,23 @@
+# Handoff
+
+**Headline (2026-10-04):** thai-ocr answer key checked (owner + Claude second pass); EasyOCR and PaddleOCR
+run on CPU over all 71 images. On the proxy score PaddleOCR leads on every subject. Next: why it misses
+slip fields, then the real measure in the finance repo.
+
+## Read in this order
+1. [CLAUDE.md](CLAUDE.md): rules (real data stays local; commits need the owner's yes; subagent routing).
+2. [README.md](README.md): hardware, layout, experiment index.
+3. [experiments/thai-ocr/PLAN.md](experiments/thai-ocr/PLAN.md): the question, then § Progress for state and next steps.
+4. [DECISIONS.md](DECISIONS.md) and [GOTCHAS.md](GOTCHAS.md).
+
+## Mutable state
+- **Git:** everything through 2026-10-04 committed on `main`; nothing pushed.
+- **Grants:** viewing the real screenshots is granted per session (D-003, D-006); ask again before reading
+  them or drafting new rows. Using Vision's cached LINE MAN words must be approved in a finance-repo session
+  (`experiments/thai-ocr/FINANCE_REQUEST.md`); not yet done.
+- **Subagents:** `.claude/agents/llm-*.md` load at session start; they were created mid-session on
+  2026-10-04 and have not been used yet (the second pass used general-purpose agents).
+- **Downloads folder:** `lineman.checked.json`, `seven_items.checked.json` are merged; the old
+  `slips.checked.json` (2026-09-30) is empty and obsolete. All can be deleted by the owner.
+- **Local, not in git:** `.venv/easyocr`, `.venv/paddle` (Python 3.13), `logs/`, `experiments/thai-ocr/ground_truth/`,
+  `experiments/thai-ocr/out/`, model weights in `~/.EasyOCR` and `~/.paddlex`.

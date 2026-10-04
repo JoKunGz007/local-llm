@@ -1,0 +1,56 @@
+# Gotchas
+
+Repeatable traps on this machine and in this repo. Symptom / cause / avoidance / check.
+
+## Large downloads stall; Paddle's GPU host doesn't resolve
+- **Symptom:** `pip install` of CUDA PyTorch sits for hours with `ConnectionResetError 10054` and resumes;
+  Paddle GPU install loops on `Failed to resolve 'paddle-whl.cdn.bcebos.com'`.
+- **Cause:** the connection gives ~280 KB/s and drops long transfers; the local resolver (`127.0.2.2`)
+  doesn't resolve Paddle's CDN. Measured 2026-09-30.
+- **Avoid:** prefer CPU wheels from PyPI / `download.pytorch.org/whl/cpu` for accuracy work (D-004). For a GPU
+  wheel, download it with a resumable `curl -C -` into `.venv/wheels/` and `pip install` the file.
+- **Check:** `curl -s -o /dev/null -m 15 -w "%{speed_download}\n" <wheel url>`; `nslookup <host>`.
+
+## pip logs look frozen while downloading
+- **Symptom:** `logs/install_*.log` doesn't change for many minutes.
+- **Cause:** with output redirected, pip prints no progress bar, only a line when each file starts.
+- **Check:** watch the python process CPU time, or the size of `%TEMP%\pip-unpack-*`, before assuming a hang.
+
+## Default Python is 3.14
+- **Symptom:** a package has no wheel for this Python.
+- **Cause:** `python` is 3.14; ML wheels lag. 3.13 is also installed.
+- **Avoid:** make venvs with `py -3.13 -m venv .venv/<engine>`. One venv per engine, so torch and paddle
+  CUDA libraries never share one.
+
+## Writing real values to files is blocked in auto mode
+- **Symptom:** a Bash append of answer-key rows is denied ("Sensitive-Source Provenance").
+- **Cause:** the auto-mode classifier stops values read from the owner's real images being written out.
+- **Avoid:** get the owner's explicit go-ahead in chat for that session before drafting answer keys
+  (given 2026-09-30, D-003). Keep such files under a gitignored `ground_truth/` or `out/`.
+
+## Review pages built by string templates
+- **Symptom:** the review page is blank, or a regenerated page throws a syntax error.
+- **Cause:** `review_page.py` embeds JavaScript in a Python string: `\n` inside it must be written `\\n`, and
+  code that reads another row's state must run after every row is initialised.
+- **Check:** before opening a page, run its script against a stub DOM with node (as done 2026-09-30),
+  or open it and look for the "N / M fields checked" counter.
+
+## EasyOCR crashes on first run under a redirected Windows console (2026-10-04)
+Its model-download progress bar prints `█`, which cp1252 stdout can't encode → `UnicodeEncodeError`.
+Run with `PYTHONUTF8=1 PYTHONIOENCODING=utf-8`. Also: its log is one huge progress line — read it with
+`tail -c 2000` or `grep`, never `grep -n` on the whole line.
+
+## PaddleOCR 3.7 / paddlepaddle 3.3.1 CPU: oneDNN crash (2026-10-04)
+Text detection fails with `NotImplementedError: ConvertPirAttribute2RuntimeAttribute not support
+[pir::ArrayAttribute<pir::DoubleAttribute>]` (onednn_instruction.cc). Pass `enable_mkldnn=False` to
+`PaddleOCR(...)`; CPU runs slower but this is an accuracy pass (D-004). Weights download fine from HuggingFace.
+
+## Reading long runs of repeated characters (2026-10-04)
+Both Claude readers can miscount a run like `000000000` the same way: the 7-Eleven TID draft had one zero too
+many on all 13 receipts and one of two blind re-reads agreed with it. Settle counts by measuring (monospace
+glyph segmentation of a crop) or against an engine's text, not by looking again.
+
+## Review page shortcuts vs focused fields (2026-10-04)
+A single-letter shortcut typed into a focused text box silently changed a value and, because editing ticks a
+field, saved it as a correction. Fields are now read-only until double-clicked, and saved progress is keyed by
+a hash of the data. When merging any checked file, diff it against the draft and inspect every change.

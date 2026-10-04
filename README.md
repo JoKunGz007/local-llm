@@ -16,7 +16,7 @@ What can models running on this laptop actually do, measured rather than guessed
 ## Experiments
 | Experiment | Question | Status |
 |---|---|---|
-| [thai-ocr](experiments/thai-ocr/PLAN.md) | Can a local engine match Google Vision on Thai banking and shopping screenshots? | not started |
+| [thai-ocr](experiments/thai-ocr/PLAN.md) | Can a local engine match Google Vision on Thai banking and shopping screenshots? | answer key checked; EasyOCR and PaddleOCR run on CPU, proxy scores in PLAN; real measure pending |
 
 ## Privacy
 The screenshots in `data/` are real. No image, OCR text, amount, account digit or reference goes into

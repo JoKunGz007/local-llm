@@ -14,3 +14,55 @@ Why: a few small scripts that nearly every task edits, which is the claude-cache
 claude-usage, not ge150-fw. Scripts that print summaries are cheaper than delegating.
 Revisit: if median context per main call passes ~200K, or long CUDA/driver debugging dominates, add
 one read-only investigator on Sonnet. No implementer. Recorded in claude-usage as D-006.
+
+## D-003 · 2026-09-30 · Answer key drafted by Claude, checked by the owner
+Why: typing 88 rows of fields by hand is slow; checking a filled-in draft is fast. The owner agreed to
+Claude viewing the real screenshots in-session, on the condition that values stay in gitignored files and
+never appear in chat, docs or commits.
+How: `experiments/thai-ocr/ground_truth/<subject>.jsonl` (gitignored), one row per image or per card.
+Every slip reference was cross-checked against the slip's QR code (23/23 match, `qr_check.py`); money
+figures on 7-Eleven and LINE MAN were cross-checked against their own printed totals while drafting.
+The owner ticks or corrects each field on `<subject>_review.html` (`review_page.py`); a row counts as
+ground truth only once checked. LINE MAN rows leave out the name, phone and addresses; nothing measures them.
+Rejected: seeding the key from Vision's output, because it would bias the key toward the engine being compared against.
+
+## D-004 · 2026-09-30 · Accuracy on CPU first; GPU timing later
+Why: the network gives ~280 KB/s and drops connections, so the 2.6 GB CUDA build of PyTorch would take
+hours, and the local DNS does not resolve Paddle's GPU wheel host (`paddle-whl.cdn.bcebos.com`).
+Accuracy does not depend on the device, so both engines are installed as CPU builds from PyPI / the PyTorch
+CPU index and scored first. Seconds and peak VRAM on the RTX 3070 wait for the GPU builds.
+Versions checked 2026-09-30: paddleocr 3.7.0, paddlepaddle 3.3.1, easyocr 1.7.2, torch 2.14.0, Python 3.13
+(3.14 is the machine default; 3.13 chosen for wheel availability).
+
+## D-005 · 2026-10-04 · Orchestrator with three subagents (replaces D-002)
+Why: the owner asked for the personal-finance-app pattern now, before D-002's 3–5-session measurement.
+Engine runs, install trouble and tracebacks are about to dominate, which is D-002's own revisit trigger.
+How: `.claude/agents/` holds `llm-investigator` (read-only, session model), `llm-implementer` (Sonnet,
+settled edits only) and `llm-reviewer` (Sonnet, read-only; measurement validity, ground-truth merge,
+data leakage). Rules in `CLAUDE.md` § Subagents. Subagents never open real data content (`data/`, `out/`,
+`ground_truth/`, screenshots); only the parent does, under the per-session grant in D-003.
+Revisit: after 3–5 sessions, check with `D:\Projects\claude-usage\tools\analyze.py` whether delegation
+actually cut context per call; drop agents that went unused.
+
+## D-006 · 2026-10-04 · Claude second pass stands in for most of the owner check (amends D-003)
+Why: the owner checked LINE MAN in full (140 fields) and found 1 error, a one-character slip in a long
+Thai name (99.3% right). Checking the other 770 fields by hand was too tiring to finish.
+How: Claude re-reads every slips / cards / 7-Eleven screenshot in tiles, field by field, re-adds totals and
+uses the slip QR codes. Rows get `_checked: "owner"` or `_checked: "claude"`; fields still in doubt go back
+to the owner. Scores are reported both ways (owner-checked rows only, and all rows). Drafts are kept as
+`<subject>.draft.jsonl`. Weakness: a re-read by the same reader can repeat its own misreading; the
+LINE MAN error rate is the estimate of what remains.
+Subagents (owner's request, 2026-10-04, narrows D-005): the second pass runs in general-purpose subagents
+so the screenshots stay out of the parent's context. Each reads its rows blind (field names and a format
+mask from `second_pass.py tiles`), then compares with the draft (`compare`) and settles only the mismatches.
+Verdicts go to `ground_truth/<subject>.pass2.<i>-<j>.json`; agents report counts, never values.
+Result (2026-10-04): slips 23/23 and cards 30/30 rows unchanged. 7-Eleven: every TID had one zero too many in
+the draft (13 rows); one review agent caught it, the other agreed with the draft, and a pixel glyph count plus
+EasyOCR's text settled it at 25 digits. One extra Thai vowel in a cut-off item name (2 rows, same receipt).
+Slip references stay QR-verified. The 7-Eleven `items` field (long Thai text, where both slips happened) goes
+to the owner on `seven_items_review.html`; everything else is `_checked: "claude"`.
+Correction (2026-10-04): the one LINE MAN "error" was not in the draft. It was a stray "a" typed into a field
+by the page's A shortcut while that field had focus (reverted; fields are now read-only until double-clicked).
+So LINE MAN was 140/140. The owner's `items` check on 7-Eleven found 2 more Thai misreads (3 rows: one item
+spelling on one receipt, one consonant on a receipt captured twice). The owner checked numbers closely and
+only glanced over item text, so 7-Eleven item text is the least certain part of the key.
