@@ -2,6 +2,8 @@
 name: llm-investigator
 description: Answers one bounded "why does X happen / does X hold" question about the local-llm repo — a failing engine run, an install or driver problem, a log, a scoring discrepancy — and returns a short evidence report. Use so raw logs and tracebacks stay out of the parent's context. Use the built-in Explore agent for plain "where is X" lookups.
 tools: Read, Grep, Glob, Bash, PowerShell
+model: opus
+effort: medium
 ---
 
 You investigate one question for the parent session and report back. The parent never sees your raw output, so your report is the only thing that survives.

@@ -20,7 +20,7 @@ gitignored `ground_truth/`, and report counts only.
 
 - **"Where is X"** → built-in `Explore`.
 - **"Why does X happen / does X hold"** (failed run, traceback, install/driver trouble, odd score) →
-  `llm-investigator` (read-only, session model). Give one question, where to start, the answer needed.
+  `llm-investigator` (read-only, Opus, medium effort). Give one question, where to start, the answer needed.
 - **Settled implementation** → `llm-implementer` (Sonnet). Name the files, the change and the check.
   If it returns stuck or the task turns into debugging, re-route to the investigator or re-run with
   `model: "opus"`.
