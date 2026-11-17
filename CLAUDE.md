@@ -26,5 +26,6 @@ gitignored `ground_truth/`, and report counts only.
   `model: "opus"`.
 - **Risky change review** (scoring, ground-truth merge, possible data leak) → `llm-reviewer` (Sonnet).
 - **~20–40 tool calls per delegation**; split bigger work, one non-trivial item per run.
+- Each subagent report ends with **Worth recording**. Put those items in the right doc (`GOTCHAS.md`, `notes/`, `DECISIONS.md` or this file) before the session ends; subagents don't edit docs.
 - **Do inline:** trivial edits, small-output commands, anything reading real data (screenshots, OCR text,
   ground truth), scoring-method judgement, owner contact, continuity docs.

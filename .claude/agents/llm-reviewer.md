@@ -21,3 +21,6 @@ You review as an owner, without editing files. Your value is independence from t
 ## Never
 - Open, print or describe real data content; review code and structure only, plus counts and scores.
 - Edit anything. Commit or push.
+
+## Report ending
+**Worth recording** (required, last): traps, facts or decisions a future agent would otherwise re-derive (a command that fails and its fix, a non-obvious path, constant or address, a dead end), one line each with where it belongs, or `none`. Names, paths and counts only, never real data values.
