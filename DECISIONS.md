@@ -83,3 +83,8 @@ No answer key exists (nothing categorised yet), so the owner sets the category l
 sample, as with the OCR key. Plan: `experiments/categorise/PLAN.md`.
 Noted for the finance repo: the owner is fine with the hosted app calling a model on the laptop, which reverses
 D-090's "desk job" there; that build choice (tunnel, auth, laptop on) is the finance repo's to record.
+
+## D-009 · 2026-12-09 · Pause finance-app experiments; start general local LLM capability benchmark
+Why: the owner paused personal-finance-app items (`categorise` and `thai-ocr` follow-ups) to measure what this laptop can do as a general-purpose local LLM host.
+How: `experiments/llm-capability/` runs in two phases — Phase 1 establishes the hardware ceiling first (prompt/generation tok/s, peak VRAM, context-depth scaling, and the GPU/CPU offload cliff across a 4B / 9B / 14B `Q4_K_M` ladder), because quality tests only matter for models that run at usable speed; Phase 2 runs a scripted suite (coding, JSON/tool calling, general reasoning, Thai/Thai-English) on the models that clear Phase 1.
+Runtime: portable `llama.cpp` (`b13099`, CUDA 12.4 build, with Vulkan as fallback if CUDA 12.4 fails on driver `546.92`) in `bin/llama-cpp/`, weights in `models/gguf/`. Chosen over Ollama/LM Studio for reproducible low-level measurements without background services.

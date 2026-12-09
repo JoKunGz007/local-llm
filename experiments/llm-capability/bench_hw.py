@@ -1,0 +1,198 @@
+"""Phase 1 hardware benchmark runner for llama-bench.exe + nvidia-smi VRAM polling."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+LLAMA_BENCH = REPO_ROOT / "bin" / "llama-cpp" / "llama-bench.exe"
+DEFAULT_OUT_DIR = Path(__file__).resolve().parent / "out"
+
+
+def query_vram_mib() -> int | None:
+    """Return current GPU memory.used in MiB via nvidia-smi, or None on failure."""
+    try:
+        res = subprocess.run(
+            [
+                "nvidia-smi",
+                "--query-gpu=memory.used",
+                "--format=csv,noheader,nounits",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        )
+        first_line = res.stdout.strip().splitlines()[0].strip()
+        return int(first_line)
+    except Exception:
+        return None
+
+
+def poll_vram(stop_event: threading.Event, samples: list[int], interval_s: float = 0.25) -> None:
+    """Poll GPU VRAM usage until stop_event is set."""
+    while not stop_event.is_set():
+        val = query_vram_mib()
+        if val is not None:
+            samples.append(val)
+        stop_event.wait(interval_s)
+
+
+def format_test_label(row: dict) -> str:
+    """Build a concise pp/tg test label from a llama-bench JSON row."""
+    n_prompt = int(row.get("n_prompt") or 0)
+    n_gen = int(row.get("n_gen") or 0)
+    if n_prompt > 0 and n_gen == 0:
+        return f"pp{n_prompt}"
+    if n_gen > 0 and n_prompt == 0:
+        return f"tg{n_gen}"
+    return f"pp{n_prompt}+tg{n_gen}"
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Run llama-bench.exe with nvidia-smi VRAM polling and save structured results."
+    )
+    parser.add_argument("gguf_path", help="Path to the .gguf model file.")
+    parser.add_argument("--ngl", type=int, default=99, help="GPU layers to offload (default: 99).")
+    parser.add_argument(
+        "--depths",
+        default="0,2048,4096,8192",
+        help="Comma-separated context depths for -d (default: 0,2048,4096,8192).",
+    )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Output JSON path (default: experiments/llm-capability/out/<model_stem>_ngl<ngl>.json).",
+    )
+    return parser.parse_args()
+
+
+def main() -> int:
+    args = parse_args()
+
+    if not LLAMA_BENCH.is_file():
+        print(f"ERROR: llama-bench.exe not found at {LLAMA_BENCH}", file=sys.stderr)
+        return 1
+
+    gguf_path = Path(args.gguf_path).resolve()
+    if not gguf_path.is_file():
+        print(f"ERROR: GGUF file not found: {gguf_path}", file=sys.stderr)
+        return 1
+
+    out_path = args.out
+    if out_path is None:
+        out_path = DEFAULT_OUT_DIR / f"{gguf_path.stem}_ngl{args.ngl}.json"
+    out_path = out_path.resolve()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    baseline_vram = query_vram_mib()
+    vram_samples: list[int] = []
+    if baseline_vram is not None:
+        vram_samples.append(baseline_vram)
+
+    stop_event = threading.Event()
+    poller = threading.Thread(target=poll_vram, args=(stop_event, vram_samples), daemon=True)
+
+    cmd = [
+        str(LLAMA_BENCH),
+        "-m",
+        str(gguf_path),
+        "-ngl",
+        str(args.ngl),
+        "-fa",
+        "1",
+        "-p",
+        "512,2048",
+        "-n",
+        "128",
+        "-d",
+        args.depths,
+        "-r",
+        "3",
+        "-o",
+        "json",
+    ]
+
+    t0 = time.monotonic()
+    poller.start()
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    finally:
+        stop_event.set()
+        poller.join(timeout=2)
+    elapsed_s = round(time.monotonic() - t0, 2)
+
+    if proc.returncode != 0:
+        print(f"ERROR: llama-bench exited with {proc.returncode}", file=sys.stderr)
+        if proc.stderr:
+            print(proc.stderr.strip(), file=sys.stderr)
+        if proc.stdout:
+            print(proc.stdout.strip(), file=sys.stderr)
+        return proc.returncode
+
+    try:
+        bench_rows = json.loads(proc.stdout)
+    except json.JSONDecodeError as exc:
+        print(f"ERROR: Failed to parse llama-bench JSON output: {exc}", file=sys.stderr)
+        print(proc.stdout[:1000], file=sys.stderr)
+        return 1
+
+    peak_vram = max(vram_samples) if vram_samples else None
+    vram_delta = (
+        peak_vram - baseline_vram
+        if peak_vram is not None and baseline_vram is not None
+        else None
+    )
+
+    payload = {
+        "metadata": {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "model_path": str(gguf_path),
+            "model_name": gguf_path.name,
+            "model_size_gb": round(gguf_path.stat().st_size / (1024**3), 3),
+            "ngl": args.ngl,
+            "depths": args.depths,
+            "elapsed_s": elapsed_s,
+        },
+        "vram": {
+            "baseline_mib": baseline_vram,
+            "peak_mib": peak_vram,
+            "delta_mib": vram_delta,
+            "sample_count": len(vram_samples),
+        },
+        "results": bench_rows,
+    }
+    out_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+    print(
+        f"Model: `{gguf_path.name}` ({payload['metadata']['model_size_gb']:.2f} GB) | "
+        f"ngl={args.ngl} | elapsed={elapsed_s:.1f}s | "
+        f"VRAM: baseline={baseline_vram} MiB, peak={peak_vram} MiB (delta={vram_delta} MiB)"
+    )
+    print(f"Saved: {out_path}\n")
+    print("| Test | Depth | Avg tok/s | Stddev | Baseline VRAM | Peak VRAM |")
+    print("|---|---:|---:|---:|---:|---:|")
+    for row in bench_rows:
+        label = format_test_label(row)
+        depth = row.get("n_depth", 0)
+        avg_ts = float(row.get("avg_ts") or 0.0)
+        std_ts = float(row.get("stddev_ts") or 0.0)
+        base_str = f"{baseline_vram} MiB" if baseline_vram is not None else "n/a"
+        peak_str = f"{peak_vram} MiB" if peak_vram is not None else "n/a"
+        print(f"| {label} | {depth} | {avg_ts:.2f} | ± {std_ts:.2f} | {base_str} | {peak_str} |")
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

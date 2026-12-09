@@ -17,7 +17,8 @@ What can models running on this laptop actually do, measured rather than guessed
 | Experiment | Question | Status |
 |---|---|---|
 | [thai-ocr](experiments/thai-ocr/PLAN.md) | Can a local engine match Google Vision on Thai banking and shopping screenshots? | Real measure done 2026-10-05: keep Vision. Paddle 48/56 LINE MAN digit fields vs Vision 56/56, ~0.3 s/image on GPU; fails 7-Eleven |
-| [categorise](experiments/categorise/PLAN.md) | Can rules plus a local model categorise the owner's bank transactions (finance-app task 25)? | deferred: waits for the owner's categories in the finance app |
+| [categorise](experiments/categorise/PLAN.md) | Can rules plus a local model categorise the owner's bank transactions (finance-app task 25)? | paused (2026-12-09): waits for finance-app work |
+| [llm-capability](experiments/llm-capability/PLAN.md) | How capable is this laptop for running local LLMs (speed/VRAM ceiling, then coding/tools/reasoning/Thai)? | active (2026-12-09): `Qwen3.5-4B` measured (93–98 tok/s gen, 4,976 MiB peak VRAM at 8K); `9B` next |
 
 ## Privacy
 The screenshots in `data/` are real. No image, OCR text, amount, account digit or reference goes into

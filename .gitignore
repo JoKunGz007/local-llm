@@ -9,6 +9,7 @@ data/
 *.heic
 
 # Models and environments
+bin/
 models/
 .venv/
 __pycache__/

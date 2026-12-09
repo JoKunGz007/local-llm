@@ -68,3 +68,8 @@ is. If a GPU run ever disagrees with CPU, upgrade that one package first. The in
 - **Avoid:** `fetch.sh` now takes a lock dir, retries only in its own loop, and checks the final size against the
   server's. After stopping a download, kill leftover `sh`/`curl` processes whose command line names `fetch.sh` or `.whl`.
 - **Check:** `tasklist //FI "IMAGENAME eq curl.exe"` shows at most one curl.
+
+## PowerShell 5.1 `$ErrorActionPreference = "Stop"` + `*>` aborts on native stderr (2026-12-09)
+- **Symptom:** A script calling `llama-bench.exe` or `curl.exe` with `*>` redirection and `$ErrorActionPreference = "Stop"` throws `NativeCommandError` and exits 1 even when the tool succeeds or writes normal progress/info to stderr.
+- **Cause:** Windows PowerShell 5.1 treats redirected stderr lines from native executables as PowerShell error records when `$ErrorActionPreference` is `"Stop"`.
+- **Avoid:** Temporarily set `$ErrorActionPreference = "Continue"` around native executable calls (restoring it in `finally`) and check `$LASTEXITCODE` explicitly.
