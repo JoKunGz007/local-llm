@@ -1,6 +1,6 @@
 # local-llm — agent notes
 
-Start at `HANDOFF.md` (current state), then `README.md`, then the experiment's `PLAN.md`.
+Start at `README.md`, then the active experiment's `PLAN.md`.
 `DECISIONS.md` is append-only; machine traps go in `GOTCHAS.md`.
 
 - **Real data stays local.** `data/` and every `out/` hold the owner's real screenshots and their OCR.

@@ -68,11 +68,13 @@ def parse_args() -> argparse.Namespace:
         default="0,2048,4096,8192",
         help="Comma-separated context depths for -d (default: 0,2048,4096,8192).",
     )
+    parser.add_argument("--ctk", default=None, help="KV cache type for K (-ctk), e.g. q8_0.")
+    parser.add_argument("--ctv", default=None, help="KV cache type for V (-ctv), e.g. q8_0.")
     parser.add_argument(
         "--out",
         type=Path,
         default=None,
-        help="Output JSON path (default: experiments/llm-capability/out/<model_stem>_ngl<ngl>.json).",
+        help="Output JSON path (default: experiments/llm-capability/out/<model_stem>_ngl<ngl>[_kv...].json).",
     )
     return parser.parse_args()
 
@@ -91,7 +93,14 @@ def main() -> int:
 
     out_path = args.out
     if out_path is None:
-        out_path = DEFAULT_OUT_DIR / f"{gguf_path.stem}_ngl{args.ngl}.json"
+        kv_suffix = ""
+        if args.ctk and args.ctv:
+            kv_suffix = f"_kv{args.ctk}" if args.ctk == args.ctv else f"_k{args.ctk}_v{args.ctv}"
+        elif args.ctk:
+            kv_suffix = f"_k{args.ctk}"
+        elif args.ctv:
+            kv_suffix = f"_v{args.ctv}"
+        out_path = DEFAULT_OUT_DIR / f"{gguf_path.stem}_ngl{args.ngl}{kv_suffix}.json"
     out_path = out_path.resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -122,6 +131,10 @@ def main() -> int:
         "-o",
         "json",
     ]
+    if args.ctk:
+        cmd.extend(["-ctk", args.ctk])
+    if args.ctv:
+        cmd.extend(["-ctv", args.ctv])
 
     t0 = time.monotonic()
     poller.start()
@@ -162,6 +175,8 @@ def main() -> int:
             "model_size_gb": round(gguf_path.stat().st_size / (1024**3), 3),
             "ngl": args.ngl,
             "depths": args.depths,
+            "ctk": args.ctk,
+            "ctv": args.ctv,
             "elapsed_s": elapsed_s,
         },
         "vram": {
