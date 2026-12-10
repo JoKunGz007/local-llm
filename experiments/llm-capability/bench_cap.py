@@ -554,6 +554,12 @@ def parse_args() -> argparse.Namespace:
         default="off",
         help="Server --reasoning mode (default: off).",
     )
+    parser.add_argument(
+        "--reasoning-budget",
+        type=int,
+        default=None,
+        help="Optional --reasoning-budget token cap for thinking.",
+    )
     parser.add_argument("--port", type=int, default=18080, help="Local server port (default: 18080).")
     parser.add_argument(
         "--out",
@@ -577,7 +583,8 @@ def main() -> int:
 
     out_path = args.out
     if out_path is None:
-        out_path = DEFAULT_OUT_DIR / f"cap_{gguf_path.stem}_rea-{args.reasoning}.json"
+        rb_suffix = f"_rb{args.reasoning_budget}" if args.reasoning_budget is not None else ""
+        out_path = DEFAULT_OUT_DIR / f"cap_{gguf_path.stem}_rea-{args.reasoning}{rb_suffix}.json"
     out_path = out_path.resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
     log_path = out_path.with_suffix(".server.log")
@@ -605,6 +612,8 @@ def main() -> int:
         "--reasoning",
         args.reasoning,
     ]
+    if args.reasoning_budget is not None:
+        cmd.extend(["--reasoning-budget", str(args.reasoning_budget)])
     base_url = f"http://127.0.0.1:{args.port}"
     max_tokens = 1024 if args.reasoning == "off" else 2048
 
@@ -709,6 +718,7 @@ def main() -> int:
             "ctk": args.ctk,
             "ctv": args.ctv,
             "reasoning": args.reasoning,
+            "reasoning_budget": args.reasoning_budget,
             "total_wall_s": total_wall_s,
             "passed": passed_total,
             "total": len(results),
