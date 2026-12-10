@@ -92,20 +92,69 @@ Optional Phase 2 candidates once Phase 1 settles the VRAM/speed budget:
 | `28` (partial CPU) | 6,661 | 1569.74 ± 12.26 | 27.46 ± 1.65 | 1584.22 ± 35.52 (4096) | 27.20 ± 0.91 (4096) |
 | `24` (more CPU) | 6,158 | 1317.21 ± 72.38 | 18.08 ± 0.35 | 1369.54 ± 64.72 (4096) | 17.76 ± 0.21 (4096) |
 
-## Phase 2 results (`bench_cap.py`, `ctx=8192`, `q8_0` KV cache, 2026-12-10)
+### `gemma-4-12b-it-IQ4_XS.gguf` with `q8_0` KV cache (`-ctk q8_0 -ctv q8_0`, `-ngl 99`, `-fa 1`, 2026-12-10)
+- **VRAM (`nvidia-smi`):** baseline `1,186 MiB`, peak `7,895 MiB` (`+6,709 MiB` delta); elapsed `95.2 s`. Fits all layers in 8 GB VRAM up to `8192` depth cleanly; in `llama-server` (`n_slots = 4` default), `--ctx 16384` fits (`7,886 MiB` VRAM), whereas `--ctx 32768` spills into WDDM shared system RAM (`7,916 MiB` VRAM, dropping to `75 tok/s` pp / `11.8 tok/s` tg).
+- **Throughput (`llama-bench.exe`, 3 runs each):**
+
+| Depth | `pp512` (tok/s) | `pp2048` (tok/s) | `tg128` (tok/s) |
+|---:|---:|---:|---:|
+| 0 | 939.79 ± 10.69 | 558.61 ± 9.61 | 46.98 ± 0.29 |
+| 4096 | 205.16 ± 1.31 | 1025.95 ± 9.49 | 44.30 ± 0.41 |
+| 8192 | 823.07 ± 5.30 | 785.94 ± 6.05 | 42.85 ± 0.15 |
+
+### Needle-in-a-Haystack (`bench_niah.py`, `q8_0` KV cache, `reasoning=off`, 2026-12-10)
+9 probes per model (`10%`, `50%`, `90%` depth across 3 target lengths):
+
+| Model | Ctx / Lengths | Low | Mid | High | Score | `pp` @ Max (tok/s) | Total wall (s) |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `Qwen3.5-4B-Q4_K_M` | `32K` (`8K / 16K / 31.5K`) | 3/3 | 3/3 | 3/3 | **9/9** | 2,801–2,862 | 61.9 |
+| `Qwen3.5-9B-UD-Q4_K_XL` | `32K` (`8K / 16K / 31.5K`) | 3/3 | 3/3 | 3/3 | **9/9** | 1,833–1,841 | 96.9 |
+| `gemma-4-12b-it-IQ4_XS` | `16K` (`4K / 8K / 15.5K`) | 3/3 | 3/3 | 3/3 | **9/9** | 139.9–153.7 | 426.6 |
+
+Note on `gemma-4-12b-it-IQ4_XS`: `--ctx 32768` spilled into WDDM shared RAM in `llama-server` (`75 tok/s` pp, `11.8 tok/s` tg, timing out at `16K`), so max verified server context in 8 GB VRAM is `16K` (`15.5K` probes passed `3/3`).
+
+### `llama-perplexity` KV-cache check (`wikitext-2-test.txt`, `-c 512 --chunks 32`, `-fa on`, 2026-12-10)
+Note: raw WikiText-2 PPL is **not comparable across Qwen3.5 vs Gemma 4** (different vocabularies/tokenizers and instruction-tuned formatting); use PPL strictly to compare `f16` vs `q8_0` KV cache within each model.
+
+| Model | KV Cache | PPL (`± stderr`) | Wall (s) |
+|---|---|---:|---:|
+| `Qwen3.5-4B-Q4_K_M` | `f16` | `8.2396 ± 0.24316` | 10.9 |
+| `Qwen3.5-4B-Q4_K_M` | `q8_0` | `8.2364 ± 0.24307` | 10.2 |
+| `Qwen3.5-9B-UD-Q4_K_XL` | `f16` | `7.0594 ± 0.19794` | 16.7 |
+| `Qwen3.5-9B-UD-Q4_K_XL` | `q8_0` | `7.0591 ± 0.19787` | 15.4 |
+| `gemma-4-12b-it-IQ4_XS` | `f16` | `288.1467 ± 17.73228` | 29.1 |
+| `gemma-4-12b-it-IQ4_XS` | `q8_0` | `287.2213 ± 17.69183` | 27.8 |
+
+## Phase 2 results (`bench_cap.py` v2, 18 tasks, `ctx=8192`, `q8_0` KV cache, 2026-12-10)
+Tokenizer efficiency (`chars/token`): `Qwen3.5` `th=4.367, en=5.942`; `Gemma 4` `th=3.111, en=5.874` (`Qwen3.5` is ~40% more token-dense on Thai).
 
 | Model | Reasoning | Coding | JSON & Tools | Reasoning | Thai | Total | Avg Gen (tok/s) | Wall (s) |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| `Qwen3.5-4B-Q4_K_M` | `off` | 2/3 | 3/3 | 3/3 | 3/3 | **11/12** | 94.23 | 27.7 |
-| `Qwen3.5-9B-UD-Q4_K_XL` | `off` | 3/3 | 3/3 | 3/3 | 2/3 | **11/12** | 58.53 | 42.1 |
-| `Qwen3.5-9B-UD-Q4_K_XL` | `on` | 2/3 | 2/3 | 2/3 | 2/3 | **8/12** | 57.49 | 272.2 |
-| `Qwen3.5-9B-UD-Q4_K_XL` | `on (budget=512)` | 3/3 | 3/3 | 3/3 | 3/3 | **12/12** | 56.25 | 126.7 |
+| `Qwen3.5-4B-Q4_K_M` | `off` | 3/5 | 4/5 | 4/4 | 3/4 | **14/18** | 90.78 | 42.3 |
+| `Qwen3.5-9B-UD-Q4_K_XL` | `off` | 5/5 | 5/5 | 4/4 | 2/4 | **16/18** | 57.69 | 65.2 |
+| `Qwen3.5-9B-UD-Q4_K_XL` | `on (budget=512)` | 4/5 | 5/5 | 3/4 | 4/4 | **16/18** | 57.40 | 209.5 |
+| `gemma-4-12b-it-IQ4_XS` | `off` | 5/5 | 4/5 | 4/4 | 4/4 | **17/18** | 43.88 | 93.2 |
+| `gemma-4-12b-it-IQ4_XS` | `on (budget=512)` | 5/5 | 5/5 | 4/4 | 4/4 | **18/18** | 40.10 | 289.1 |
 
-Notes on misses:
-- `Qwen3.5-4B` (`off`): failed `code_write_py` (`merge_intervals` hit `TypeError: 'tuple' object does not support item assignment`).
-- `Qwen3.5-9B` (`off`): passed `3/3` coding/JSON/reasoning; missed `thai_rewrite` only by keeping one stiff phrase (`จึงใคร่ขอความอนุเคราะห์`).
-- `Qwen3.5-9B` (`on`, `max_tokens=2048`): all 4 misses (`code_write_py`, `json_strict`, `instruct_format`, `thai_rewrite`) hit `finish_reason=length` at `2048` tokens, exhausting the budget in thinking tokens before emitting final `content`.
-- `Qwen3.5-9B` (`on`, `budget=512`): **12/12** across all categories in `126.7 s` (~3× slower than `off` at `42.1 s`, but avoids thinking loops).
+Notes on misses (and earlier v1 12-task uncapped thinking run):
+- `Qwen3.5-4B` (`off`): missed `code_write_py` (`tuple` item assignment), `code_parse_cron`, `tool_missing_arg` (fabricated a `2023-10-25` datetime), and `thai_exam_logic` (picked `ก` instead of `ข`).
+- `Qwen3.5-9B` (`off`): aced **5/5** coding, **5/5** JSON/tools (including multi-turn chaining + refusing fabricated reminder dates), and **4/4** reasoning; missed `thai_rewrite` (kept one stiff phrase) and `thai_exam_logic` (omitted `ANSWER:` marker).
+- `Qwen3.5-9B` (`on`, `budget=512`): aced **4/4** Thai (`thai_rewrite` + `thai_exam_logic`) and **5/5** JSON/tools in `209.5 s`, while missing `code_parse_cron` and `instruct_ifeval_hard` (used forbidden markdown formatting).
+- `gemma-4-12b-it-IQ4_XS` (`off`): aced **5/5** coding, **4/4** reasoning, and **4/4** Thai in `93.2 s`; only miss was `tool_missing_arg` (fabricated `2023-10-27 10:00`).
+- `gemma-4-12b-it-IQ4_XS` (`on`, `budget=512`): aced **18/18** (`40.1 tok/s`, `289.1 s`), refusing fabricated reminder args cleanly.
+- Earlier v1 12-task `Qwen3.5-9B` (`on`, uncapped, `max_tokens=2048`) scored **8/12** (`272.2 s`) because 4 tasks hit `finish_reason=length` inside thinking tokens.
+
+## Daily-driver recommendation (RTX 3070 Laptop 8 GB VRAM)
+Always enable Flash Attention (`-fa on`) and `q8_0` KV cache (`-ctk q8_0 -ctv q8_0`) — verified zero perplexity loss and keeps 9B/12B fits inside 8 GB VRAM.
+
+1. **Primary quality & Thai daily driver (`<= 16K` ctx): `gemma-4-12b-it-IQ4_XS.gguf`**
+   - Flags: `-ngl 99 -fa on -ctk q8_0 -ctv q8_0 -c 16384` (use `--reasoning off` for fast chat/coding/Thai at `~44 tok/s`, **17/18**; switch to `--reasoning on --reasoning-budget 512` for **18/18** accuracy / strict missing-arg tool refusal at `~40 tok/s`).
+   - Trade-off: `16K` max practical server context (`7,886 MiB` VRAM, slower `140–223 tok/s` prompt eval near the VRAM ceiling) and `3.11` Thai chars/tok.
+2. **Long-context (`32K`) & fast prompt-eval daily driver: `Qwen3.5-9B-UD-Q4_K_XL.gguf`**
+   - Flags: `-ngl 99 -fa on -ctk q8_0 -ctv q8_0 -c 32768` (`43–57 tok/s` gen, `1,371–2,122 tok/s` prompt eval, `9/9` NIAH up to `31.5K`, **16/18** capability, `4.37` Thai chars/tok).
+   - Use `--reasoning off` for coding/tools (`5/5` each) and `--reasoning on --reasoning-budget 512` for Thai (`4/4`).
+3. **Lightweight / multitasking companion (when VRAM is shared): `Qwen3.5-4B-Q4_K_M.gguf`**
+   - Fits in `5.0–5.3 GiB` peak VRAM up to `32K` (`69–98 tok/s`, `9/9` NIAH, **14/18** capability).
 
 ## Done means
 - A Phase 1 hardware ceiling table (model × quant × `-ngl` × context depth × `pp`/`tg` tok/s × peak VRAM).
@@ -125,3 +174,5 @@ Lossless weight-compression formats checked on 2026-12-10 (`r/LocalLLaMA` discus
 - 2026-12-10: `Qwen3.5-9B-UD-Q4_K_XL.gguf` (`5.56 GB`) downloaded and benchmarked (`out/Qwen3.5-9B-UD-Q4_K_XL_ngl99.json`): `55.6–60.5` tok/s generation and `1,849–2,204` tok/s prompt eval across `0–8192` depth, peak `7,910 MiB` VRAM (`1,672 MiB` baseline). Next: `gemma-4-12b-it-IQ4_XS.gguf` once its `fetchbox` download finishes.
 - 2026-12-10: Tested `Qwen3.5-9B-UD-Q4_K_XL.gguf` with `-ctk q8_0 -ctv q8_0` up to `32,768` depth (`out/Qwen3.5-9B-UD-Q4_K_XL_ngl99_kvq8_0.json`): **54.0 tok/s** at `16,384` and **43.1 tok/s** at `32,768` (`7,837 MiB` peak VRAM). Built `bench_cap.py` (12-task Phase 2 suite) and ran `4B (off)` (**11/12**, `94.2 tok/s`), `9B (off)` (**11/12**, `58.5 tok/s`, `3/3` coding), and `9B (on)` (**8/12**, `272.2 s`, 4 tasks hit `2048` token limit in thinking).
 - 2026-12-10: Completed `9B` capped-thinking (`budget=512`, **12/12** in `126.7 s`), `9B` CPU-offload cliff (`ngl=28`: `27.5 tok/s`, `ngl=24`: `18.1 tok/s`), and `4B` `q8_0` long-context sweep (`69.2 tok/s` at `32,768` depth, `5,319 MiB` peak VRAM); queued CUDA 12.4.1 and Vulkan SDK in `fetchbox` for future source builds.
+- 2026-12-10: Built `bench_niah.py` (`9/9` pass on both `4B` and `9B` across `8K/16K/31.5K` with `q8_0` KV), upgraded `bench_cap.py` to v2 (`18` tasks + `th=4.367`/`en=5.942` chars/tok: `4B off` **14/18**, `9B off` **16/18** w/ `5/5` coding & tools, `9B budget=512` **16/18** w/ `4/4` Thai), and verified `q8_0` KV causes zero perplexity loss via `llama-perplexity` (`4B`: `8.2396` vs `8.2364`; `9B`: `7.0594` vs `7.0591`). Next: benchmark `gemma-4-12b-it-IQ4_XS.gguf` once `fetchbox` finishes.
+- 2026-12-10: `gemma-4-12b-it-IQ4_XS.gguf` (`5.94 GB`) verified and benchmarked at `--ngl 99` (`q8_0` KV): `42.9–47.0 tok/s` gen across `0–8192` depth (`7,895 MiB` peak VRAM), `9/9` NIAH at `--ctx 16384` (`4K/8K/15.5K`, while `--ctx 32768` spilled to WDDM shared RAM and timed out), `17/18` capability (`reasoning=off`, `43.9 tok/s`, `th=3.111`/`en=5.874` chars/tok) and **18/18** with `--reasoning-budget 512` (`40.1 tok/s`), and zero `q8_0` KV perplexity loss (`287.22` vs `288.15` `f16`). Added daily-driver recommendation (`Gemma 4 12B IQ4_XS` up to `16K`, `Qwen3.5-9B` for `32K` long context, `Qwen3.5-4B` for shared-VRAM multitasking).

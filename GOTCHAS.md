@@ -73,3 +73,9 @@ is. If a GPU run ever disagrees with CPU, upgrade that one package first. The in
 - **Symptom:** A script calling `llama-bench.exe` or `curl.exe` with `*>` redirection and `$ErrorActionPreference = "Stop"` throws `NativeCommandError` and exits 1 even when the tool succeeds or writes normal progress/info to stderr.
 - **Cause:** Windows PowerShell 5.1 treats redirected stderr lines from native executables as PowerShell error records when `$ErrorActionPreference` is `"Stop"`.
 - **Avoid:** Temporarily set `$ErrorActionPreference = "Continue"` around native executable calls (restoring it in `finally`) and check `$LASTEXITCODE` explicitly.
+
+## Windows WDDM shared-VRAM spillover silently throttles llama-server (2026-12-10)
+- **Symptom:** `llama-server` logs `common_fit_params: failed to fit params to free device memory: n_gpu_layers already set by user to 99, abort`, does not crash with CUDA OOM, and instead runs ~4–10× slower (e.g. `gemma-4-12b-it-IQ4_XS` at `--ctx 32768` dropped from `~43 tok/s` to `11.8 tok/s` gen and `75 tok/s` pp, timing out on 16K prompts).
+- **Cause:** Windows WDDM pages excess VRAM allocations into shared system RAM when weights + KV cache + compute buffer exceed ~8 GB VRAM (especially with `llama-server`'s default `n_slots = 4`).
+- **Avoid:** Cap `-c` to what fits in dedicated VRAM (e.g. `-c 16384` for `gemma-4-12b-it-IQ4_XS`, `-c 32768` for `Qwen3.5-9B` with `q8_0` KV) or lower `-ngl` / `-np`.
+- **Check:** Inspect `.server.log` for `failed to fit params to free device memory` and verify `tg` tok/s stays near the `llama-bench` baseline.

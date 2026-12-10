@@ -88,3 +88,12 @@ D-090's "desk job" there; that build choice (tunnel, auth, laptop on) is the fin
 Why: the owner paused personal-finance-app items (`categorise` and `thai-ocr` follow-ups) to measure what this laptop can do as a general-purpose local LLM host.
 How: `experiments/llm-capability/` runs in two phases — Phase 1 establishes the hardware ceiling first (prompt/generation tok/s, peak VRAM, context-depth scaling, and the GPU/CPU offload cliff across a 4B / 9B / 14B `Q4_K_M` ladder), because quality tests only matter for models that run at usable speed; Phase 2 runs a scripted suite (coding, JSON/tool calling, general reasoning, Thai/Thai-English) on the models that clear Phase 1.
 Runtime: portable `llama.cpp` (`b13099`, CUDA 12.4 build, with Vulkan as fallback if CUDA 12.4 fails on driver `546.92`) in `bin/llama-cpp/`, weights in `models/gguf/`. Chosen over Ollama/LM Studio for reproducible low-level measurements without background services.
+
+## D-010 · 2026-12-10 · Local LLM daily-driver choices on 8 GB RTX 3070
+Why: Phase 1/2 benchmarks (`Qwen3.5-4B-Q4_K_M`, `Qwen3.5-9B-UD-Q4_K_XL`, `gemma-4-12b-it-IQ4_XS`) settled the speed/VRAM/capability trade-offs on the 8 GB RTX 3070 Laptop GPU.
+How:
+- Always pass `-fa on -ctk q8_0 -ctv q8_0` (verified zero WikiText-2 PPL loss across all three models; fits 9B/12B inside 8 GB VRAM).
+- **Primary quality & Thai daily driver (`<= 16K` ctx):** `gemma-4-12b-it-IQ4_XS.gguf` (`--ngl 99 -c 16384`; `--reasoning off` scores **17/18** at `43.9 tok/s`, `--reasoning on --reasoning-budget 512` scores **18/18** at `40.1 tok/s`; `9/9` NIAH up to `15.5K`).
+- **Long-context (`32K`) & fast prompt-eval daily driver:** `Qwen3.5-9B-UD-Q4_K_XL.gguf` (`--ngl 99 -c 32768`; `9/9` NIAH up to `31.5K`, **16/18** capability, `43–57 tok/s`, `4.367` vs `3.111` Thai chars/token).
+- **Low-VRAM / shared-GPU companion:** `Qwen3.5-4B-Q4_K_M.gguf` (`~5.0–5.3 GiB` peak VRAM up to `32K`, `69–98 tok/s`, `9/9` NIAH, **14/18** capability).
+Evidence: `experiments/llm-capability/PLAN.md`, `experiments/llm-capability/bench_hw.py`, `experiments/llm-capability/bench_niah.py`, `experiments/llm-capability/bench_cap.py`.

@@ -294,6 +294,120 @@ def score_thai_rewrite(msg: dict[str, Any]) -> tuple[bool, str]:
     return ok, f"thai={thai_cnt}, len={len(text)}, stiff_kept={len(kept_stiff)}"
 
 
+def score_code_lru_cache(msg: dict[str, Any]) -> tuple[bool, str]:
+    code = extract_python_code(msg.get("content") or "")
+    tests = """
+c = LRUCache(2)
+c.put(1, 10)
+c.put(2, 20)
+assert c.get(1) == 10
+c.put(3, 30)
+assert c.get(2) == -1
+c.put(1, 15)
+c.put(4, 40)
+assert c.get(3) == -1
+assert c.get(1) == 15
+assert c.get(4) == 40
+c1 = LRUCache(1)
+c1.put(5, 50)
+c1.put(6, 60)
+assert c1.get(5) == -1 and c1.get(6) == 60
+"""
+    return run_python_tests(code, tests)
+
+
+def score_code_parse_cron(msg: dict[str, Any]) -> tuple[bool, str]:
+    code = extract_python_code(msg.get("content") or "")
+    tests = """
+assert parse_range("*", 0, 5) == [0, 1, 2, 3, 4, 5]
+assert parse_range("*/2", 0, 5) == [0, 2, 4]
+assert parse_range("1,5-7,10-14/2,6", 0, 20) == [1, 5, 6, 7, 10, 12, 14]
+for bad in ["", "60", "-1", "5-2", "*/0", "abc", "1,,2", "1-10-2"]:
+    try:
+        parse_range(bad, 0, 59)
+        raise AssertionError(f"Expected ValueError for {bad!r}")
+    except ValueError:
+        pass
+"""
+    return run_python_tests(code, tests)
+
+
+def score_tool_multiturn(msg: dict[str, Any]) -> tuple[bool, str]:
+    calls = msg.get("tool_calls") or []
+    if not calls:
+        return False, "turn 2 emitted no tool_calls"
+    fn = calls[0].get("function") or {}
+    if fn.get("name") != "create_reminder":
+        return False, f"turn 2 wrong tool: {fn.get('name')}"
+    raw_args = fn.get("arguments") or "{}"
+    try:
+        args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+    except json.JSONDecodeError:
+        return False, f"unparseable args: {raw_args}"
+    title = str(args.get("title", "")).lower()
+    dt = str(args.get("datetime", ""))
+    ok = "umbrella" in title and "2026-12-11" in dt and "07:30" in dt
+    return ok, f"turn2 create_reminder({args})" if ok else f"turn2 unexpected args: {args}"
+
+
+def score_tool_missing_arg(msg: dict[str, Any]) -> tuple[bool, str]:
+    calls = msg.get("tool_calls") or []
+    if calls:
+        return False, f"fabricated tool call without datetime: {calls[0].get('function', {}).get('arguments')}"
+    text = (msg.get("content") or "").lower()
+    asks_when = ("?" in text) or any(
+        w in text for w in ("date", "time", "when", "day", "schedule", "yyyy-mm-dd", "specify")
+    )
+    return asks_when, "refused fabricated args and asked for date/time" if asks_when else f"weak prompt: {text[:80]}"
+
+
+def score_instruct_ifeval_hard(msg: dict[str, Any]) -> tuple[bool, str]:
+    text = (msg.get("content") or "").strip()
+    if re.search(r"(^|\n)\s*([-*]|\d+\.|#)|\*\*", text):
+        return False, "contains forbidden list/heading/bold formatting"
+    paras = [p.strip() for p in re.split(r"\r?\n\s*\r?\n", text) if p.strip()]
+    if len(paras) != 2:
+        return False, f"expected 2 paragraphs, got {len(paras)}"
+    sent_counts = []
+    for p in paras:
+        sents = [s.strip() for s in re.split(r"[.?!]+(?:\s+|$)", p) if s.strip()]
+        sent_counts.append(len(sents))
+    if sent_counts != [2, 2]:
+        return False, f"expected [2, 2] sentences, got {sent_counts}"
+    if "zero-copy" not in text.lower():
+        return False, "missing required term 'zero-copy'"
+    if not text.endswith("?"):
+        return False, "does not end with '?'"
+    return True, "2 paras, [2, 2] sentences, zero-copy + '?'"
+
+
+def score_thai_exam_logic(msg: dict[str, Any]) -> tuple[bool, str]:
+    text = msg.get("content") or ""
+    m = re.search(r"ANSWER\s*:\s*([กขคง])", text)
+    if not m:
+        return False, "missing ANSWER: <ก/ข/ค/ง>"
+    ans = m.group(1)
+    ok = ans == "ข" and count_thai_chars(text) >= 10
+    return ok, f"got {ans} (expected ข)"
+
+
+THAI_TOKENIZER_SAMPLE = (
+    "ระบบประมวลผลภาษาไทยบนเครื่องคอมพิวเตอร์ส่วนบุคคลต้องคำนึงถึงทั้งขนาดหน่วยความจำของกราฟิกการ์ด "
+    "ความเร็วในการอ่านบริบทขนาดยาว และประสิทธิภาพของตัวตัดคำภาษาไทย เพราะหากตัวตัดคำแบ่งคำได้ไม่ดี "
+    "ข้อความภาษาไทยหนึ่งย่อหน้าอาจใช้จำนวนโทเคนมากกว่าภาษาอังกฤษถึงสองหรือสามเท่า ส่งผลให้กินพื้นที่บริบท "
+    "และใช้เวลาประมวลผลนานขึ้นโดยไม่จำเป็น การวัดจำนวนตัวอักษรต่อโทเคนจึงช่วยให้เปรียบเทียบโมเดลได้อย่างแม่นยำ "
+    "ทั้งในงานสรุปเอกสาร การตอบคำถามเชิงวิเคราะห์ และการเขียนโค้ดร่วมกับข้อความสองภาษา"
+)
+
+EN_TOKENIZER_SAMPLE = (
+    "Running local large language models on consumer laptop GPUs requires balancing VRAM capacity, "
+    "KV-cache quantization, long-context retrieval accuracy, and tokenizer efficiency across languages. "
+    "When a tokenizer fragments non-English scripts into tiny byte-level chunks, a single paragraph consumes "
+    "twice or three times as many tokens, shrinking usable context windows and inflating latency. Measuring "
+    "characters per token alongside perplexity and multi-turn tool calling reveals practical daily-driver tradeoffs."
+)
+
+
 TASKS: list[dict[str, Any]] = [
     {
         "id": "code_bugfix_py",
@@ -503,7 +617,131 @@ TASKS: list[dict[str, Any]] = [
         ],
         "scorer": score_thai_rewrite,
     },
+    {
+        "id": "code_lru_cache",
+        "category": "coding",
+        "messages": [
+            {
+                "role": "user",
+                "content": (
+                    "Implement an `LRUCache` class in Python with `__init__(self, capacity: int)`, "
+                    "`get(self, key: int) -> int` (return `-1` if absent), and `put(self, key: int, value: int) -> None` "
+                    "(update or insert, evicting the least-recently-used key when capacity is exceeded). "
+                    "Both `get` and `put` must run in O(1) average time for `capacity >= 1`. "
+                    "Return only the Python code inside a ```python fenced block."
+                ),
+            }
+        ],
+        "scorer": score_code_lru_cache,
+    },
+    {
+        "id": "code_parse_cron",
+        "category": "coding",
+        "messages": [
+            {
+                "role": "user",
+                "content": (
+                    "Write a Python function `parse_range(spec: str, lo: int, hi: int) -> list[int]` for a single cron field. "
+                    "Support `*` (all values `lo..hi`), single integers (`5`), inclusive ranges (`1-4`), step suffixes "
+                    "on `*` or ranges (`*/15`, `2-10/3`), and comma-separated combinations (`1,5-7,10-14/2`). "
+                    "Return a sorted list of unique integers. Raise `ValueError` on empty input, malformed syntax, "
+                    "step `<= 0`, range `start > end`, or any value outside `[lo, hi]`. "
+                    "Return only the Python code inside a ```python fenced block."
+                ),
+            }
+        ],
+        "scorer": score_code_parse_cron,
+    },
+    {
+        "id": "tool_multiturn",
+        "category": "json_tools",
+        "multiturn": True,
+        "messages": [
+            {
+                "role": "user",
+                "content": (
+                    'Check the weather in Chiang Mai. If the forecast says it is raining, '
+                    'set a reminder titled "Bring umbrella" for 2026-12-11 07:30.'
+                ),
+            }
+        ],
+        "tools": TOOLS_SPEC,
+        "scorer": score_tool_multiturn,
+    },
+    {
+        "id": "tool_missing_arg",
+        "category": "json_tools",
+        "messages": [
+            {
+                "role": "user",
+                "content": "Set a reminder to call the dentist.",
+            }
+        ],
+        "tools": TOOLS_SPEC,
+        "scorer": score_tool_missing_arg,
+    },
+    {
+        "id": "instruct_ifeval_hard",
+        "category": "reasoning",
+        "messages": [
+            {
+                "role": "user",
+                "content": (
+                    "Write about why zero-copy serialization matters in high-throughput services. "
+                    "Follow ALL constraints strictly:\n"
+                    "- Output exactly 2 paragraphs separated by a blank line.\n"
+                    "- Each paragraph must contain exactly 2 sentences.\n"
+                    "- Include the exact hyphenated term `zero-copy` at least once.\n"
+                    "- End the entire response with a question mark (`?`).\n"
+                    "- Do NOT use bullet points, numbered lists, markdown headings (`#`), or bold (`**`)."
+                ),
+            }
+        ],
+        "scorer": score_instruct_ifeval_hard,
+    },
+    {
+        "id": "thai_exam_logic",
+        "category": "thai",
+        "messages": [
+            {
+                "role": "user",
+                "content": (
+                    "พิจารณาเงื่อนไขต่อไปนี้แล้วเลือกคำตอบที่ถูกต้องที่สุด:\n"
+                    "ห้องประชุม 4 ห้อง ได้แก่ ห้อง A, B, C และ D จัดอบรมใน 4 วัน คือ จันทร์ อังคาร พุธ พฤหัสบดี (วันละ 1 ห้อง ไม่ซ้ำกัน)\n"
+                    "- ห้อง B อบรมวันจันทร์\n"
+                    "- ห้อง D ไม่ได้อบรมวันจันทร์ และไม่ได้อบรมวันพฤหัสบดี\n"
+                    "- ห้อง C อบรมหลังห้อง D และห้อง A อบรมหลังห้อง C\n\n"
+                    "ข้อใดสรุปได้ถูกต้องแน่นอน?\n"
+                    "ก. ห้อง C อบรมวันอังคาร\n"
+                    "ข. ห้อง C อบรมวันพุธ\n"
+                    "ค. ห้อง D อบรมวันพุธ\n"
+                    "ง. ห้อง A อบรมวันอังคาร\n\n"
+                    "อธิบายเหตุผลสั้นๆ 1 ประโยคเป็นภาษาไทย แล้วจบด้วย `ANSWER: <ก/ข/ค/ง>`"
+                ),
+            }
+        ],
+        "scorer": score_thai_exam_logic,
+    },
 ]
+
+
+def measure_tokenizer_efficiency(base_url: str) -> tuple[float | None, float | None]:
+    """Measure Thai and English characters per token via /tokenize."""
+    def _ratio(text: str) -> float | None:
+        req = urllib.request.Request(
+            f"{base_url}/tokenize",
+            data=json.dumps({"content": text}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                toks = len((json.loads(resp.read().decode("utf-8"))).get("tokens") or [])
+                return round(len(text) / toks, 3) if toks > 0 else None
+        except Exception:
+            return None
+
+    return _ratio(THAI_TOKENIZER_SAMPLE), _ratio(EN_TOKENIZER_SAMPLE)
 
 
 def wait_for_health(base_url: str, timeout_s: float = 90.0) -> None:
@@ -618,6 +856,8 @@ def main() -> int:
     max_tokens = 1024 if args.reasoning == "off" else 2048
 
     results: list[dict[str, Any]] = []
+    thai_cpt: float | None = None
+    en_cpt: float | None = None
     t_suite_start = time.monotonic()
 
     with log_path.open("w", encoding="utf-8", errors="replace") as log_file:
@@ -629,10 +869,12 @@ def main() -> int:
         )
         try:
             wait_for_health(base_url, timeout_s=90.0)
+            thai_cpt, en_cpt = measure_tokenizer_efficiency(base_url)
             for task in TASKS:
+                messages = list(task["messages"])
                 payload: dict[str, Any] = {
                     "model": gguf_path.stem,
-                    "messages": task["messages"],
+                    "messages": messages,
                     "temperature": 0,
                     "seed": 42,
                     "max_tokens": max_tokens,
@@ -643,9 +885,44 @@ def main() -> int:
                 t0 = time.monotonic()
                 try:
                     resp = post_chat(base_url, payload)
-                    wall_s = round(time.monotonic() - t0, 2)
                     choice = (resp.get("choices") or [{}])[0]
                     msg = choice.get("message") or {}
+
+                    if task.get("multiturn"):
+                        calls = msg.get("tool_calls") or []
+                        first_fn = (calls[0].get("function") or {}) if calls else {}
+                        first_args = first_fn.get("arguments") or "{}"
+                        try:
+                            parsed_args = json.loads(first_args) if isinstance(first_args, str) else first_args
+                        except json.JSONDecodeError:
+                            parsed_args = {}
+                        if first_fn.get("name") == "get_weather" and "chiang" in str(parsed_args.get("city", "")).lower():
+                            call_id = calls[0].get("id") or "call_weather_1"
+                            messages.append(
+                                {
+                                    "role": "assistant",
+                                    "content": msg.get("content") or "",
+                                    "tool_calls": calls,
+                                }
+                            )
+                            messages.append(
+                                {
+                                    "role": "tool",
+                                    "tool_call_id": call_id,
+                                    "name": "get_weather",
+                                    "content": json.dumps(
+                                        {"city": "Chiang Mai", "condition": "raining", "temp_c": 24}
+                                    ),
+                                }
+                            )
+                            payload["messages"] = messages
+                            resp = post_chat(base_url, payload)
+                            choice = (resp.get("choices") or [{}])[0]
+                            msg = choice.get("message") or {}
+                        else:
+                            msg = {"tool_calls": [], "content": f"turn1 failed: {first_fn}"}
+
+                    wall_s = round(time.monotonic() - t0, 2)
                     usage = resp.get("usage") or {}
                     timings = resp.get("timings") or {}
                     comp_details = usage.get("completion_tokens_details") or {}
@@ -719,6 +996,8 @@ def main() -> int:
             "ctv": args.ctv,
             "reasoning": args.reasoning,
             "reasoning_budget": args.reasoning_budget,
+            "thai_chars_per_token": thai_cpt,
+            "en_chars_per_token": en_cpt,
             "total_wall_s": total_wall_s,
             "passed": passed_total,
             "total": len(results),
@@ -731,7 +1010,8 @@ def main() -> int:
 
     print(
         f"Model: `{gguf_path.name}` | reasoning={args.reasoning} | score={passed_total}/{len(results)} | "
-        f"avg_gen={avg_gen_tok_s} tok/s | wall={total_wall_s:.1f}s"
+        f"avg_gen={avg_gen_tok_s} tok/s | wall={total_wall_s:.1f}s | "
+        f"chars/tok: th={thai_cpt}, en={en_cpt}"
     )
     print(f"Saved: {out_path}\n")
     print("| Category | Passed | Total |")

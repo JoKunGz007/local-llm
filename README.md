@@ -18,7 +18,7 @@ What can models running on this laptop actually do, measured rather than guessed
 |---|---|---|
 | [thai-ocr](experiments/thai-ocr/PLAN.md) | Can a local engine match Google Vision on Thai banking and shopping screenshots? | Real measure done 2026-10-05: keep Vision. Paddle 48/56 LINE MAN digit fields vs Vision 56/56, ~0.3 s/image on GPU; fails 7-Eleven |
 | [categorise](experiments/categorise/PLAN.md) | Can rules plus a local model categorise the owner's bank transactions (finance-app task 25)? | paused (2026-12-09): waits for finance-app work |
-| [llm-capability](experiments/llm-capability/PLAN.md) | How capable is this laptop for running local LLMs (speed/VRAM ceiling, then coding/tools/reasoning/Thai)? | active (2026-12-10): `Qwen3.5-4B` (93–98 tok/s, 11/12 Phase 2) and `Qwen3.5-9B-UD-Q4_K_XL` (56–60 tok/s, 32K w/ `q8_0` KV, 11/12 Phase 2 w/ `reasoning=off`); `gemma-4-12b-it-IQ4_XS` downloading |
+| [llm-capability](experiments/llm-capability/PLAN.md) | How capable is this laptop for running local LLMs (speed/VRAM ceiling, then coding/tools/reasoning/Thai)? | done (2026-12-10): `gemma-4-12b-it-IQ4_XS` (**18/18** v2 w/ `budget=512` at `40.1 tok/s`, `17/18` `off` at `43.9 tok/s`, `9/9` NIAH `<=16K`); `Qwen3.5-9B-UD-Q4_K_XL` (**16/18** v2, `9/9` NIAH `32K`, `43–57 tok/s`); `Qwen3.5-4B` (**14/18** v2, `9/9` NIAH `32K`, `69–98 tok/s`). Daily driver: `Gemma 4 12B IQ4_XS` (`<=16K`) / `Qwen3.5-9B` (`32K`) |
 
 ## Privacy
 The screenshots in `data/` are real. No image, OCR text, amount, account digit or reference goes into
