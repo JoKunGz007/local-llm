@@ -72,6 +72,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--ctv", default=None, help="KV cache type for V (-ctv), e.g. q8_0.")
     parser.add_argument("--bench", type=Path, default=LLAMA_BENCH, help="Path to llama-bench.exe.")
     parser.add_argument("--device", default=None, help="Optional -dev device filter (e.g. Vulkan0).")
+    parser.add_argument("--load-mode", default=None, help="Model loading mode for -lm (default: none when --ngl >= 99, else auto).")
     parser.add_argument(
         "--out",
         type=Path,
@@ -133,6 +134,8 @@ def main() -> int:
         "-o",
         "json",
     ]
+    load_mode = args.load_mode if args.load_mode is not None else ("none" if args.ngl >= 99 else "auto")
+    cmd.extend(["-lm", load_mode])
     if args.ctk:
         cmd.extend(["-ctk", args.ctk])
     if args.ctv:

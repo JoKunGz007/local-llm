@@ -123,7 +123,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--ctx", type=int, default=32768, help="Server context size (default: 32768).")
     parser.add_argument("--ctk", default="q8_0", help="KV cache type K (default: q8_0).")
     parser.add_argument("--ctv", default="q8_0", help="KV cache type V (default: q8_0).")
-    parser.add_argument("--np", type=int, default=None, help="Optional -np parallel slot count.")
+    parser.add_argument("--np", type=int, default=1, help="Parallel slot count for -np (default: 1).")
+    parser.add_argument("--batch", type=int, default=512, help="Batch size for -b and -ub (default: 512).")
+    parser.add_argument("--load-mode", default=None, help="Model loading mode for -lm (default: none when --ngl >= 99, else auto).")
     parser.add_argument("--server", type=Path, default=LLAMA_SERVER, help="Path to llama-server.exe.")
     parser.add_argument("--device", default=None, help="Optional -dev device filter (e.g. Vulkan0).")
     parser.add_argument("--base-url", default=None, help="External server base URL (skips spawning).")
@@ -215,8 +217,12 @@ def main() -> int:
                 "--reasoning",
                 "off",
             ]
+            load_mode = args.load_mode if args.load_mode is not None else ("none" if args.ngl >= 99 else "auto")
+            cmd.extend(["-lm", load_mode])
             if args.np is not None:
                 cmd.extend(["-np", str(args.np)])
+            if args.batch is not None:
+                cmd.extend(["-b", str(args.batch), "-ub", str(args.batch)])
             if args.device:
                 cmd.extend(["-dev", args.device])
             log_file = log_path.open("w", encoding="utf-8", errors="replace")

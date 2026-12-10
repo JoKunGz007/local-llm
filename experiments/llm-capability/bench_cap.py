@@ -801,8 +801,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--port", type=int, default=18080, help="Local server port (default: 18080).")
     parser.add_argument("--server", type=Path, default=LLAMA_SERVER, help="Path to llama-server.exe.")
     parser.add_argument("--device", default=None, help="Optional -dev device filter (e.g. Vulkan0).")
-    parser.add_argument("--np", type=int, default=None, help="Optional -np parallel slot count.")
-    parser.add_argument("--batch", type=int, default=None, help="Optional -b batch size (and -ub).")
+    parser.add_argument("--np", type=int, default=1, help="Parallel slot count for -np (default: 1).")
+    parser.add_argument("--batch", type=int, default=512, help="Batch size for -b and -ub (default: 512).")
+    parser.add_argument("--load-mode", default=None, help="Model loading mode for -lm (default: none when --ngl >= 99, else auto).")
     parser.add_argument("--skip-tools", action="store_true", help="Skip tool-calling tasks (e.g. for AmaFloat).")
     parser.add_argument("--base-url", default=None, help="External server base URL (skips spawning).")
     parser.add_argument("--model-name", default=None, help="Model name/id when using --base-url.")
@@ -878,6 +879,8 @@ def main() -> int:
                 "--reasoning",
                 args.reasoning,
             ]
+            load_mode = args.load_mode if args.load_mode is not None else ("none" if args.ngl >= 99 else "auto")
+            cmd.extend(["-lm", load_mode])
             if args.reasoning_budget is not None:
                 cmd.extend(["--reasoning-budget", str(args.reasoning_budget)])
             if args.np is not None:
