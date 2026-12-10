@@ -779,9 +779,9 @@ def post_chat(base_url: str, payload: dict[str, Any], timeout_s: float = 180.0) 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Run Phase 2 capability suite against local llama-server.exe."
+        description="Run Phase 2 capability suite against local llama-server.exe or --base-url."
     )
-    parser.add_argument("gguf_path", help="Path to the .gguf model file.")
+    parser.add_argument("gguf_path", nargs="?", default=None, help="Path to the .gguf model file.")
     parser.add_argument("--ngl", type=int, default=99, help="GPU layers to offload (default: 99).")
     parser.add_argument("--ctx", type=int, default=8192, help="Context size (default: 8192).")
     parser.add_argument("--ctk", default="q8_0", help="KV cache type K (default: q8_0).")
@@ -799,6 +799,8 @@ def parse_args() -> argparse.Namespace:
         help="Optional --reasoning-budget token cap for thinking.",
     )
     parser.add_argument("--port", type=int, default=18080, help="Local server port (default: 18080).")
+    parser.add_argument("--base-url", default=None, help="External server base URL (skips spawning).")
+    parser.add_argument("--model-name", default=None, help="Model name/id when using --base-url.")
     parser.add_argument(
         "--out",
         type=Path,
@@ -810,49 +812,32 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
-    if not LLAMA_SERVER.is_file():
-        print(f"ERROR: llama-server.exe not found at {LLAMA_SERVER}", file=sys.stderr)
-        return 1
+    external = args.base_url is not None
+    gguf_path: Path | None = None
+    if not external:
+        if not LLAMA_SERVER.is_file():
+            print(f"ERROR: llama-server.exe not found at {LLAMA_SERVER}", file=sys.stderr)
+            return 1
+        if not args.gguf_path:
+            print("ERROR: gguf_path is required unless --base-url is set", file=sys.stderr)
+            return 1
+        gguf_path = Path(args.gguf_path).resolve()
+        if not gguf_path.is_file():
+            print(f"ERROR: GGUF file not found: {gguf_path}", file=sys.stderr)
+            return 1
 
-    gguf_path = Path(args.gguf_path).resolve()
-    if not gguf_path.is_file():
-        print(f"ERROR: GGUF file not found: {gguf_path}", file=sys.stderr)
-        return 1
+    model_label = args.model_name or (gguf_path.name if gguf_path else "amafloat")
+    model_stem = args.model_name or (gguf_path.stem if gguf_path else "amafloat")
 
     out_path = args.out
     if out_path is None:
         rb_suffix = f"_rb{args.reasoning_budget}" if args.reasoning_budget is not None else ""
-        out_path = DEFAULT_OUT_DIR / f"cap_{gguf_path.stem}_rea-{args.reasoning}{rb_suffix}.json"
+        out_path = DEFAULT_OUT_DIR / f"cap_{model_stem}_rea-{args.reasoning}{rb_suffix}.json"
     out_path = out_path.resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
     log_path = out_path.with_suffix(".server.log")
 
-    cmd = [
-        str(LLAMA_SERVER),
-        "-m",
-        str(gguf_path),
-        "-ngl",
-        str(args.ngl),
-        "-fa",
-        "on",
-        "-c",
-        str(args.ctx),
-        "-ctk",
-        args.ctk,
-        "-ctv",
-        args.ctv,
-        "--host",
-        "127.0.0.1",
-        "--port",
-        str(args.port),
-        "--reasoning-format",
-        "deepseek",
-        "--reasoning",
-        args.reasoning,
-    ]
-    if args.reasoning_budget is not None:
-        cmd.extend(["--reasoning-budget", str(args.reasoning_budget)])
-    base_url = f"http://127.0.0.1:{args.port}"
+    base_url = args.base_url.rstrip("/") if args.base_url else f"http://127.0.0.1:{args.port}"
     max_tokens = 1024 if args.reasoning == "off" else 2048
 
     results: list[dict[str, Any]] = []
@@ -860,118 +845,150 @@ def main() -> int:
     en_cpt: float | None = None
     t_suite_start = time.monotonic()
 
-    with log_path.open("w", encoding="utf-8", errors="replace") as log_file:
-        proc = subprocess.Popen(
-            cmd,
-            stdout=log_file,
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
-        try:
-            wait_for_health(base_url, timeout_s=90.0)
-            thai_cpt, en_cpt = measure_tokenizer_efficiency(base_url)
-            for task in TASKS:
-                messages = list(task["messages"])
-                payload: dict[str, Any] = {
-                    "model": gguf_path.stem,
-                    "messages": messages,
-                    "temperature": 0,
-                    "seed": 42,
-                    "max_tokens": max_tokens,
-                }
-                if "tools" in task:
-                    payload["tools"] = task["tools"]
+    proc: subprocess.Popen[str] | None = None
+    log_file = None
+    try:
+        if not external:
+            assert gguf_path is not None
+            cmd = [
+                str(LLAMA_SERVER),
+                "-m",
+                str(gguf_path),
+                "-ngl",
+                str(args.ngl),
+                "-fa",
+                "on",
+                "-c",
+                str(args.ctx),
+                "-ctk",
+                args.ctk,
+                "-ctv",
+                args.ctv,
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(args.port),
+                "--reasoning-format",
+                "deepseek",
+                "--reasoning",
+                args.reasoning,
+            ]
+            if args.reasoning_budget is not None:
+                cmd.extend(["--reasoning-budget", str(args.reasoning_budget)])
+            log_file = log_path.open("w", encoding="utf-8", errors="replace")
+            proc = subprocess.Popen(
+                cmd,
+                stdout=log_file,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+        wait_for_health(base_url, timeout_s=90.0)
+        thai_cpt, en_cpt = measure_tokenizer_efficiency(base_url)
+        for task in TASKS:
+            messages = list(task["messages"])
+            payload: dict[str, Any] = {
+                "model": model_stem,
+                "messages": messages,
+                "temperature": 0,
+                "seed": 42,
+                "max_tokens": max_tokens,
+            }
+            if "tools" in task:
+                payload["tools"] = task["tools"]
 
-                t0 = time.monotonic()
-                try:
-                    resp = post_chat(base_url, payload)
-                    choice = (resp.get("choices") or [{}])[0]
-                    msg = choice.get("message") or {}
+            t0 = time.monotonic()
+            try:
+                resp = post_chat(base_url, payload)
+                choice = (resp.get("choices") or [{}])[0]
+                msg = choice.get("message") or {}
 
-                    if task.get("multiturn"):
-                        calls = msg.get("tool_calls") or []
-                        first_fn = (calls[0].get("function") or {}) if calls else {}
-                        first_args = first_fn.get("arguments") or "{}"
-                        try:
-                            parsed_args = json.loads(first_args) if isinstance(first_args, str) else first_args
-                        except json.JSONDecodeError:
-                            parsed_args = {}
-                        if first_fn.get("name") == "get_weather" and "chiang" in str(parsed_args.get("city", "")).lower():
-                            call_id = calls[0].get("id") or "call_weather_1"
-                            messages.append(
-                                {
-                                    "role": "assistant",
-                                    "content": msg.get("content") or "",
-                                    "tool_calls": calls,
-                                }
-                            )
-                            messages.append(
-                                {
-                                    "role": "tool",
-                                    "tool_call_id": call_id,
-                                    "name": "get_weather",
-                                    "content": json.dumps(
-                                        {"city": "Chiang Mai", "condition": "raining", "temp_c": 24}
-                                    ),
-                                }
-                            )
-                            payload["messages"] = messages
-                            resp = post_chat(base_url, payload)
-                            choice = (resp.get("choices") or [{}])[0]
-                            msg = choice.get("message") or {}
-                        else:
-                            msg = {"tool_calls": [], "content": f"turn1 failed: {first_fn}"}
+                if task.get("multiturn"):
+                    calls = msg.get("tool_calls") or []
+                    first_fn = (calls[0].get("function") or {}) if calls else {}
+                    first_args = first_fn.get("arguments") or "{}"
+                    try:
+                        parsed_args = json.loads(first_args) if isinstance(first_args, str) else first_args
+                    except json.JSONDecodeError:
+                        parsed_args = {}
+                    if first_fn.get("name") == "get_weather" and "chiang" in str(parsed_args.get("city", "")).lower():
+                        call_id = calls[0].get("id") or "call_weather_1"
+                        messages.append(
+                            {
+                                "role": "assistant",
+                                "content": msg.get("content") or "",
+                                "tool_calls": calls,
+                            }
+                        )
+                        messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": call_id,
+                                "name": "get_weather",
+                                "content": json.dumps(
+                                    {"city": "Chiang Mai", "condition": "raining", "temp_c": 24}
+                                ),
+                            }
+                        )
+                        payload["messages"] = messages
+                        resp = post_chat(base_url, payload)
+                        choice = (resp.get("choices") or [{}])[0]
+                        msg = choice.get("message") or {}
+                    else:
+                        msg = {"tool_calls": [], "content": f"turn1 failed: {first_fn}"}
 
-                    wall_s = round(time.monotonic() - t0, 2)
-                    usage = resp.get("usage") or {}
-                    timings = resp.get("timings") or {}
-                    comp_details = usage.get("completion_tokens_details") or {}
-                    passed, detail = task["scorer"](msg)
-                    results.append(
-                        {
-                            "id": task["id"],
-                            "category": task["category"],
-                            "passed": passed,
-                            "detail": detail,
-                            "finish_reason": choice.get("finish_reason"),
-                            "wall_s": wall_s,
-                            "prompt_tok_s": timings.get("prompt_per_second"),
-                            "gen_tok_s": timings.get("predicted_per_second"),
-                            "prompt_tokens": usage.get("prompt_tokens"),
-                            "completion_tokens": usage.get("completion_tokens"),
-                            "reasoning_tokens": comp_details.get("reasoning_tokens"),
-                            "content": msg.get("content"),
-                            "reasoning_content": msg.get("reasoning_content"),
-                            "tool_calls": msg.get("tool_calls"),
-                        }
-                    )
-                except Exception as exc:
-                    wall_s = round(time.monotonic() - t0, 2)
-                    results.append(
-                        {
-                            "id": task["id"],
-                            "category": task["category"],
-                            "passed": False,
-                            "detail": f"request error: {exc}",
-                            "finish_reason": "error",
-                            "wall_s": wall_s,
-                            "prompt_tok_s": None,
-                            "gen_tok_s": None,
-                            "prompt_tokens": None,
-                            "completion_tokens": None,
-                            "reasoning_tokens": None,
-                            "content": None,
-                            "reasoning_content": None,
-                            "tool_calls": None,
-                        }
-                    )
-        finally:
+                wall_s = round(time.monotonic() - t0, 2)
+                usage = resp.get("usage") or {}
+                timings = resp.get("timings") or {}
+                comp_details = usage.get("completion_tokens_details") or {}
+                passed, detail = task["scorer"](msg)
+                results.append(
+                    {
+                        "id": task["id"],
+                        "category": task["category"],
+                        "passed": passed,
+                        "detail": detail,
+                        "finish_reason": choice.get("finish_reason"),
+                        "wall_s": wall_s,
+                        "prompt_tok_s": timings.get("prompt_per_second"),
+                        "gen_tok_s": timings.get("predicted_per_second"),
+                        "prompt_tokens": usage.get("prompt_tokens"),
+                        "completion_tokens": usage.get("completion_tokens"),
+                        "reasoning_tokens": comp_details.get("reasoning_tokens"),
+                        "content": msg.get("content"),
+                        "reasoning_content": msg.get("reasoning_content"),
+                        "tool_calls": msg.get("tool_calls"),
+                    }
+                )
+            except Exception as exc:
+                wall_s = round(time.monotonic() - t0, 2)
+                results.append(
+                    {
+                        "id": task["id"],
+                        "category": task["category"],
+                        "passed": False,
+                        "detail": f"request error: {exc}",
+                        "finish_reason": "error",
+                        "wall_s": wall_s,
+                        "prompt_tok_s": None,
+                        "gen_tok_s": None,
+                        "prompt_tokens": None,
+                        "completion_tokens": None,
+                        "reasoning_tokens": None,
+                        "content": None,
+                        "reasoning_content": None,
+                        "tool_calls": None,
+                    }
+                )
+    finally:
+        if proc is not None:
             proc.terminate()
             try:
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait(timeout=5)
+        if log_file is not None:
+            log_file.close()
 
     total_wall_s = round(time.monotonic() - t_suite_start, 2)
     passed_total = sum(1 for r in results if r["passed"])
@@ -988,8 +1005,8 @@ def main() -> int:
     summary_payload = {
         "metadata": {
             "timestamp": datetime.now(timezone.utc).isoformat(),
-            "model_path": str(gguf_path),
-            "model_name": gguf_path.name,
+            "model_path": str(gguf_path) if gguf_path else base_url,
+            "model_name": model_label,
             "ngl": args.ngl,
             "ctx": args.ctx,
             "ctk": args.ctk,
@@ -1009,7 +1026,7 @@ def main() -> int:
     out_path.write_text(json.dumps(summary_payload, indent=2, ensure_ascii=False), encoding="utf-8")
 
     print(
-        f"Model: `{gguf_path.name}` | reasoning={args.reasoning} | score={passed_total}/{len(results)} | "
+        f"Model: `{model_label}` | reasoning={args.reasoning} | score={passed_total}/{len(results)} | "
         f"avg_gen={avg_gen_tok_s} tok/s | wall={total_wall_s:.1f}s | "
         f"chars/tok: th={thai_cpt}, en={en_cpt}"
     )

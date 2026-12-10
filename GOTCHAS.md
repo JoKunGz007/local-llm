@@ -77,5 +77,11 @@ is. If a GPU run ever disagrees with CPU, upgrade that one package first. The in
 ## Windows WDDM shared-VRAM spillover silently throttles llama-server (2026-12-10)
 - **Symptom:** `llama-server` logs `common_fit_params: failed to fit params to free device memory: n_gpu_layers already set by user to 99, abort`, does not crash with CUDA OOM, and instead runs ~4–10× slower (e.g. `gemma-4-12b-it-IQ4_XS` at `--ctx 32768` dropped from `~43 tok/s` to `11.8 tok/s` gen and `75 tok/s` pp, timing out on 16K prompts).
 - **Cause:** Windows WDDM pages excess VRAM allocations into shared system RAM when weights + KV cache + compute buffer exceed ~8 GB VRAM (especially with `llama-server`'s default `n_slots = 4`).
-- **Avoid:** Cap `-c` to what fits in dedicated VRAM (e.g. `-c 16384` for `gemma-4-12b-it-IQ4_XS`, `-c 32768` for `Qwen3.5-9B` with `q8_0` KV) or lower `-ngl` / `-np`.
+- **Avoid:** Cap `-c` to what fits in dedicated VRAM (e.g. `-c 16384` for `gemma-4-12b-it-IQ4_XS` with default `n_slots = 4`), pass `-np 1` (single slot, which lets `gemma-4-12b-it-IQ4_XS` run `--ctx 32768` at `562–1060 tok/s` pp and `33.5–38.4 tok/s` tg with `9/9` NIAH), or lower `-ngl`.
+
+## CUDA 12.4 `nvcc` PTX 8.4 rejected by NVIDIA driver 546.92 (CUDA 12.3) (2026-12-10)
+- **Symptom:** Rust/CUDA driver-API binaries built with CUDA Toolkit `12.4.1` (`AmaFloat`) fail at runtime with `DriverError(CUDA_ERROR_UNSUPPORTED_PTX_VERSION, "the provided PTX was compiled with an unsupported toolchain.")`, or exit `-1073741515` (`0xC0000135`) if CUDA DLLs aren't on `PATH`.
+- **Cause:** `nvcc 12.4` stamps generated `.ptx` with `.version 8.4`, whereas driver `546.92` supports up to CUDA `12.3` (PTX `8.3`). Separately, dynamically linked `cudarc` binaries need `CUDA\v12.4\bin` on `PATH` at launch.
+- **Avoid:** In `build.rs`, rewrite `.version 8.4` → `.version 8.3` in emitted `.ptx` files (or compile `sm_86` `.cubin`s directly), and prepend `C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.4\bin` to `$env:PATH` before running binaries.
+- **Verify:** `gemv-bench.exe` runs cleanly on the RTX 3070 Laptop GPU (`417.3 GB/s` on `512 MiB` reads).
 - **Check:** Inspect `.server.log` for `failed to fit params to free device memory` and verify `tg` tok/s stays near the `llama-bench` baseline.
