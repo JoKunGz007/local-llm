@@ -85,3 +85,15 @@ is. If a GPU run ever disagrees with CPU, upgrade that one package first. The in
 - **Avoid:** In `build.rs`, rewrite `.version 8.4` → `.version 8.3` in emitted `.ptx` files (or compile `sm_86` `.cubin`s directly), and prepend `C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.4\bin` to `$env:PATH` before running binaries.
 - **Verify:** `gemv-bench.exe` runs cleanly on the RTX 3070 Laptop GPU (`417.3 GB/s` on `512 MiB` reads).
 - **Check:** Inspect `.server.log` for `failed to fit params to free device memory` and verify `tg` tok/s stays near the `llama-bench` baseline.
+
+## Vulkan IQ4_XS and Q11B/Q12H token generation is ~5–8× slower than CUDA (2026-12-10)
+- **Symptom:** On `q12h` Vulkan (`Vulkan0`), `gemma-4-12b-it-IQ4_XS` generates at `8.9–9.1 tok/s` (`6,824 MiB` VRAM, no spill) vs `42.9–47.0 tok/s` on CUDA `b13099`, and `Qwen3.5-4B-Lossless-Q12H-Q11B` generates at `9.0–9.2 tok/s` (`7,216 MiB` VRAM) vs `71–77 tok/s` Vulkan / `93–98 tok/s` CUDA on `Q4_K_M`. Meanwhile `Qwen3.5-9B-UD-Q4_K_XL` holds `39.0–47.6 tok/s` on Vulkan vs `43.1–57.4 tok/s` on CUDA.
+- **Cause:** The Vulkan backend on this `q12h` `llama.cpp` base lacks fast `IQ4_XS` / `Q11B` / `Q12H` `mul_mat_vec` kernels compared to CUDA `Q4_K_M` / `Q4_K_XL`.
+- **Avoid:** Keep `IQ4_XS` models (`gemma-4-12b-it-IQ4_XS`) on CUDA `b13099`; treat Vulkan `Q11B/Q12H` as accuracy/format verification rather than a daily-driver speed path.
+- **Check:** Compare `bench_hw.py` `tg128` against the CUDA baseline (`experiments/llm-capability/PLAN.md`).
+
+## llama-perplexity on 6+ GiB large-vocab (248K) Vulkan models OOMs at -ngl 99 and thrashes host RAM at -ngl 28 (2026-12-10)
+- **Symptom:** Running `llama-perplexity.exe` (`-dev Vulkan0 -ngl 99`) on `Qwen3.5-4B-Lossless-Q12H-Q11B.gguf` (`6.27 GiB`) aborts with `vk::Device::allocateMemory: ErrorOutOfDeviceMemory` on a `1,271,398,400` B (`1.18 GiB`) allocation even with `-b 512 -ub 512`; dropping to `-ngl 28` avoids the VRAM OOM but holds `~6.7 GB` host RAM and thrashes the pagefile on a 15.2 GB laptop (`>23 min` for 32 chunks).
+- **Cause:** `llama-perplexity` requests logits for every token in the `n_ctx=512` chunk across `vocab=248,320`, adding `1.18 GiB` compute scratch on top of the `6.27 GiB` weights (exceeding `8,033 MiB` VRAM), whereas `-ngl 28` offloads layers onto an already tight 15.2 GB host RAM pool.
+- **Avoid:** Don't run `llama-perplexity` on 6+ GiB `248K`-vocab Vulkan models with `-ngl 28` while working on the laptop; use `llama-bench` / `llama-server` (`--np 1 --batch 512`, which computes last-token logits only).
+- **Check:** Monitor free physical RAM (`Win32_OperatingSystem`) before running partial-offload perplexity jobs.

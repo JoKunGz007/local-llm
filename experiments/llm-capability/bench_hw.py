@@ -70,6 +70,8 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--ctk", default=None, help="KV cache type for K (-ctk), e.g. q8_0.")
     parser.add_argument("--ctv", default=None, help="KV cache type for V (-ctv), e.g. q8_0.")
+    parser.add_argument("--bench", type=Path, default=LLAMA_BENCH, help="Path to llama-bench.exe.")
+    parser.add_argument("--device", default=None, help="Optional -dev device filter (e.g. Vulkan0).")
     parser.add_argument(
         "--out",
         type=Path,
@@ -82,8 +84,8 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
 
-    if not LLAMA_BENCH.is_file():
-        print(f"ERROR: llama-bench.exe not found at {LLAMA_BENCH}", file=sys.stderr)
+    if not args.bench.is_file():
+        print(f"ERROR: llama-bench.exe not found at {args.bench}", file=sys.stderr)
         return 1
 
     gguf_path = Path(args.gguf_path).resolve()
@@ -113,7 +115,7 @@ def main() -> int:
     poller = threading.Thread(target=poll_vram, args=(stop_event, vram_samples), daemon=True)
 
     cmd = [
-        str(LLAMA_BENCH),
+        str(args.bench),
         "-m",
         str(gguf_path),
         "-ngl",
@@ -135,6 +137,8 @@ def main() -> int:
         cmd.extend(["-ctk", args.ctk])
     if args.ctv:
         cmd.extend(["-ctv", args.ctv])
+    if args.device:
+        cmd.extend(["-dev", args.device])
 
     t0 = time.monotonic()
     poller.start()

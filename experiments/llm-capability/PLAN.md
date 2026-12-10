@@ -109,9 +109,12 @@ Optional Phase 2 candidates once Phase 1 settles the VRAM/speed budget:
 |---|---|---:|---:|---:|---:|---:|---:|
 | `Qwen3.5-4B-Q4_K_M` | `32K` (`8K / 16K / 31.5K`) | 3/3 | 3/3 | 3/3 | **9/9** | 2,801–2,862 | 61.9 |
 | `Qwen3.5-9B-UD-Q4_K_XL` | `32K` (`8K / 16K / 31.5K`) | 3/3 | 3/3 | 3/3 | **9/9** | 1,833–1,841 | 96.9 |
+| `Qwen3.5-9B-UD-Q4_K_XL` (`-np 1`) | `48K` (`16K / 32K / 47.5K`) | 3/3 | 3/3 | 3/3 | **9/9** | 1,736–1,748 | 170.2 |
+| `Qwen3.5-9B-UD-Q4_K_XL` (`-np 1`) | `64K` (`32K / 48K / 63.5K`) | 3/3 | 3/3 | 3/3 | **9/9** | 1,625–1,629 | 266.6 |
 | `gemma-4-12b-it-IQ4_XS` (`np=4` default) | `16K` (`4K / 8K / 15.5K`) | 3/3 | 3/3 | 3/3 | **9/9** | 139.9–153.7 | 426.6 |
 | `gemma-4-12b-it-IQ4_XS` (`-np 1`) | `32K` (`8K / 16K / 31.5K`) | 3/3 | 3/3 | 3/3 | **9/9** | 562.1–563.1 | 264.4 |
 
+Note on `Qwen3.5-9B-UD-Q4_K_XL`: with single-slot `-np 1` (`q8_0` KV), `64K` (`--ctx 65536`) fits without WDDM spill (`1,825–1,859 tok/s` pp @ `32K`, `1,625–1,629 tok/s` pp @ `63.5K`, `33.8–50.5 tok/s` tg).
 Note on `gemma-4-12b-it-IQ4_XS`: with default `n_slots = 4`, `--ctx 32768` spilled into WDDM shared RAM (`75 tok/s` pp, `11.8 tok/s` tg, timing out at `16K`). Passing `-np 1` (single slot) keeps `32K` fast (`991.6–1059.5 tok/s` pp @ `8K`, `562.1–563.1 tok/s` pp @ `31.5K`, `33.5–38.4 tok/s` tg).
 
 ### `llama-perplexity` KV-cache check (`wikitext-2-test.txt`, `-c 512 --chunks 32`, `-fa on`, 2026-12-10)
@@ -151,8 +154,8 @@ Always enable Flash Attention (`-fa on`) and `q8_0` KV cache (`-ctk q8_0 -ctv q8
 1. **Primary quality & Thai daily driver (`<= 32K` single-slot): `gemma-4-12b-it-IQ4_XS.gguf`**
    - Flags: `-ngl 99 -fa on -ctk q8_0 -ctv q8_0 -np 1 -c 32768` (or `-c 16384` if keeping default `n_slots = 4`). Use `--reasoning off` for fast chat/coding/Thai at `~44 tok/s` (**17/18**); switch to `--reasoning on --reasoning-budget 512` for **18/18** accuracy / strict missing-arg tool refusal at `~40 tok/s`.
    - Trade-off: `562–1,060 tok/s` prompt eval (`-np 1`) and `3.11` Thai chars/tok.
-2. **Long-context (`32K`) & fastest prompt-eval daily driver: `Qwen3.5-9B-UD-Q4_K_XL.gguf`**
-   - Flags: `-ngl 99 -fa on -ctk q8_0 -ctv q8_0 -c 32768` (`43–57 tok/s` gen, `1,371–2,122 tok/s` prompt eval, `9/9` NIAH up to `31.5K`, **16/18** capability, `4.37` Thai chars/tok).
+2. **Long-context (`32K–64K`) & fastest prompt-eval daily driver: `Qwen3.5-9B-UD-Q4_K_XL.gguf`**
+   - Flags: `-ngl 99 -fa on -ctk q8_0 -ctv q8_0 -c 32768` (or `-np 1 -c 65536` for single-slot `64K`: `9/9` NIAH up to `63.5K` at `1,625–1,859 tok/s` pp, `33.8–50.5 tok/s` tg; at `32K`: `43–57 tok/s` gen, `1,371–2,122 tok/s` prompt eval, `9/9` NIAH up to `31.5K`, **16/18** capability, `4.37` Thai chars/tok).
    - Use `--reasoning off` for coding/tools (`5/5` each) and `--reasoning on --reasoning-budget 512` for Thai (`4/4`).
 3. **Lightweight / multitasking companion (when VRAM is shared): `Qwen3.5-4B-Q4_K_M.gguf`**
    - Fits in `5.0–5.3 GiB` peak VRAM up to `32K` (`69–98 tok/s`, `9/9` NIAH, **14/18** capability).
@@ -174,3 +177,4 @@ Always enable Flash Attention (`-fa on`) and `q8_0` KV cache (`-ctk q8_0 -ctv q8
 - 2026-12-10: Built `bench_niah.py` (`9/9` pass on both `4B` and `9B` across `8K/16K/31.5K` with `q8_0` KV), upgraded `bench_cap.py` to v2 (`18` tasks + `th=4.367`/`en=5.942` chars/tok: `4B off` **14/18**, `9B off` **16/18** w/ `5/5` coding & tools, `9B budget=512` **16/18** w/ `4/4` Thai), and verified `q8_0` KV causes zero perplexity loss via `llama-perplexity` (`4B`: `8.2396` vs `8.2364`; `9B`: `7.0594` vs `7.0591`). Next: benchmark `gemma-4-12b-it-IQ4_XS.gguf` once `fetchbox` finishes.
 - 2026-12-10: `gemma-4-12b-it-IQ4_XS.gguf` (`5.94 GB`) verified and benchmarked at `--ngl 99` (`q8_0` KV): `42.9–47.0 tok/s` gen across `0–8192` depth (`7,895 MiB` peak VRAM), `9/9` NIAH at `--ctx 16384` (`4K/8K/15.5K`, while `--ctx 32768` spilled to WDDM shared RAM and timed out), `17/18` capability (`reasoning=off`, `43.9 tok/s`, `th=3.111`/`en=5.874` chars/tok) and **18/18** with `--reasoning-budget 512` (`40.1 tok/s`), and zero `q8_0` KV perplexity loss (`287.22` vs `288.15` `f16`). Added daily-driver recommendation (`Gemma 4 12B IQ4_XS` up to `16K`, `Qwen3.5-9B` for `32K` long context, `Qwen3.5-4B` for shared-VRAM multitasking).
 - 2026-12-10: Verified `gemma-4-12b-it-IQ4_XS.gguf` fits `32K` cleanly with single-slot `-np 1` (`9/9` NIAH up to `31.5K` at `562–1,060 tok/s` pp and `33.5–38.4 tok/s` tg); updated [bench_niah.py](bench_niah.py) and [bench_cap.py](bench_cap.py) (`--np`, `--server`, `--device`, `--base-url`) and started lossless-format follow-ups in [lossless-formats.md](lossless-formats.md) (`q12h` Vulkan `Q12KV` `9/9` NIAH on `Qwen3.5-9B`, `AmaFloat` CUDA `12.4.1` build with `.version 8.3` PTX rewrite verified via `gemv-bench.exe`).
+- 2026-12-10: Verified `Qwen3.5-9B-UD-Q4_K_XL.gguf` fits `48K` and `64K` cleanly with `-np 1` (`9/9` NIAH up to `63.5K` at `1,625–1,859 tok/s` pp, `33.8–50.5 tok/s` tg), added `--skip-tools`, `--server`, `--device`, `--np`, and usage speed fallback to `bench_cap.py` and `--bench`, `--device` to `bench_hw.py`, and ran `gemma-4-12b-it-IQ4_XS` Vulkan `Q12KV` (`9/9` `32K` NIAH) plus CUDA vs Vulkan `llama-bench` comparisons in [lossless-formats.md](lossless-formats.md).

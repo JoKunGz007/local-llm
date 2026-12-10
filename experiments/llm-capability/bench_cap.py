@@ -799,6 +799,11 @@ def parse_args() -> argparse.Namespace:
         help="Optional --reasoning-budget token cap for thinking.",
     )
     parser.add_argument("--port", type=int, default=18080, help="Local server port (default: 18080).")
+    parser.add_argument("--server", type=Path, default=LLAMA_SERVER, help="Path to llama-server.exe.")
+    parser.add_argument("--device", default=None, help="Optional -dev device filter (e.g. Vulkan0).")
+    parser.add_argument("--np", type=int, default=None, help="Optional -np parallel slot count.")
+    parser.add_argument("--batch", type=int, default=None, help="Optional -b batch size (and -ub).")
+    parser.add_argument("--skip-tools", action="store_true", help="Skip tool-calling tasks (e.g. for AmaFloat).")
     parser.add_argument("--base-url", default=None, help="External server base URL (skips spawning).")
     parser.add_argument("--model-name", default=None, help="Model name/id when using --base-url.")
     parser.add_argument(
@@ -815,8 +820,8 @@ def main() -> int:
     external = args.base_url is not None
     gguf_path: Path | None = None
     if not external:
-        if not LLAMA_SERVER.is_file():
-            print(f"ERROR: llama-server.exe not found at {LLAMA_SERVER}", file=sys.stderr)
+        if not args.server.is_file():
+            print(f"ERROR: llama-server.exe not found at {args.server}", file=sys.stderr)
             return 1
         if not args.gguf_path:
             print("ERROR: gguf_path is required unless --base-url is set", file=sys.stderr)
@@ -851,7 +856,7 @@ def main() -> int:
         if not external:
             assert gguf_path is not None
             cmd = [
-                str(LLAMA_SERVER),
+                str(args.server),
                 "-m",
                 str(gguf_path),
                 "-ngl",
@@ -875,6 +880,12 @@ def main() -> int:
             ]
             if args.reasoning_budget is not None:
                 cmd.extend(["--reasoning-budget", str(args.reasoning_budget)])
+            if args.np is not None:
+                cmd.extend(["-np", str(args.np)])
+            if args.batch is not None:
+                cmd.extend(["-b", str(args.batch), "-ub", str(args.batch)])
+            if args.device:
+                cmd.extend(["-dev", args.device])
             log_file = log_path.open("w", encoding="utf-8", errors="replace")
             proc = subprocess.Popen(
                 cmd,
@@ -885,6 +896,8 @@ def main() -> int:
         wait_for_health(base_url, timeout_s=90.0)
         thai_cpt, en_cpt = measure_tokenizer_efficiency(base_url)
         for task in TASKS:
+            if args.skip_tools and "tools" in task:
+                continue
             messages = list(task["messages"])
             payload: dict[str, Any] = {
                 "model": model_stem,
@@ -936,10 +949,15 @@ def main() -> int:
                     else:
                         msg = {"tool_calls": [], "content": f"turn1 failed: {first_fn}"}
 
-                wall_s = round(time.monotonic() - t0, 2)
+                raw_wall_s = time.monotonic() - t0
+                wall_s = round(raw_wall_s, 2)
                 usage = resp.get("usage") or {}
                 timings = resp.get("timings") or {}
                 comp_details = usage.get("completion_tokens_details") or {}
+                gen_tok_s = timings.get("predicted_per_second")
+                comp_tokens = usage.get("completion_tokens")
+                if gen_tok_s is None and isinstance(comp_tokens, (int, float)) and comp_tokens > 0 and raw_wall_s > 0:
+                    gen_tok_s = round(comp_tokens / raw_wall_s, 2)
                 passed, detail = task["scorer"](msg)
                 results.append(
                     {
@@ -950,9 +968,9 @@ def main() -> int:
                         "finish_reason": choice.get("finish_reason"),
                         "wall_s": wall_s,
                         "prompt_tok_s": timings.get("prompt_per_second"),
-                        "gen_tok_s": timings.get("predicted_per_second"),
+                        "gen_tok_s": gen_tok_s,
                         "prompt_tokens": usage.get("prompt_tokens"),
-                        "completion_tokens": usage.get("completion_tokens"),
+                        "completion_tokens": comp_tokens,
                         "reasoning_tokens": comp_details.get("reasoning_tokens"),
                         "content": msg.get("content"),
                         "reasoning_content": msg.get("reasoning_content"),
@@ -1013,6 +1031,7 @@ def main() -> int:
             "ctv": args.ctv,
             "reasoning": args.reasoning,
             "reasoning_budget": args.reasoning_budget,
+            "skip_tools": args.skip_tools,
             "thai_chars_per_token": thai_cpt,
             "en_chars_per_token": en_cpt,
             "total_wall_s": total_wall_s,
