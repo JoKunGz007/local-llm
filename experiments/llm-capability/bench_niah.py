@@ -74,8 +74,8 @@ def post_json(url: str, payload: dict[str, Any], timeout_s: float = 240.0) -> di
         raise RuntimeError(f"HTTP {exc.code}: {body[:300]}") from exc
 
 
-def count_tokens(base_url: str, text: str) -> int:
-    """Count tokens using llama-server /tokenize, falling back to ~4 chars/token."""
+def count_tokens(base_url: str, text: str, chars_per_tok: float = 4.0) -> int:
+    """Count tokens using llama-server /tokenize, falling back to ~chars_per_tok."""
     try:
         resp = post_json(f"{base_url}/tokenize", {"content": text}, timeout_s=30.0)
         toks = resp.get("tokens") or []
@@ -83,7 +83,7 @@ def count_tokens(base_url: str, text: str) -> int:
             return len(toks)
     except Exception:
         pass
-    return max(1, len(text) // 4)
+    return max(1, int(len(text) / max(0.5, chars_per_tok)))
 
 
 def build_filler_paragraphs(count: int) -> list[str]:
@@ -98,17 +98,17 @@ def build_filler_paragraphs(count: int) -> list[str]:
     return paras
 
 
-def find_paragraph_count(base_url: str, target_tokens: int) -> int:
+def find_paragraph_count(base_url: str, target_tokens: int, chars_per_tok: float = 4.0) -> int:
     """Calibrate filler paragraph count to hit target_tokens via /tokenize."""
     sample_count = 20
-    sample_toks = count_tokens(base_url, "\n\n".join(build_filler_paragraphs(sample_count)))
+    sample_toks = count_tokens(base_url, "\n\n".join(build_filler_paragraphs(sample_count)), chars_per_tok)
     per_para = max(1.0, sample_toks / sample_count)
     # Reserve ~120 tokens for system/user prompt wrapper and needle sentence.
     usable_target = max(256, target_tokens - 120)
     est = max(4, int(usable_target / per_para))
 
     for _ in range(3):
-        toks = count_tokens(base_url, "\n\n".join(build_filler_paragraphs(est)))
+        toks = count_tokens(base_url, "\n\n".join(build_filler_paragraphs(est)), chars_per_tok)
         diff = usable_target - toks
         if abs(diff) <= 120:
             break
@@ -131,6 +131,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--base-url", default=None, help="External server base URL (skips spawning).")
     parser.add_argument("--model-name", default=None, help="Model name/id when using --base-url.")
     parser.add_argument("--lengths", default="8192,16384,31500", help="Target prompt token lengths.")
+    parser.add_argument("--chars-per-tok", type=float, default=4.0, help="Fallback chars/token estimate when /tokenize is unavailable (default: 4.0).")
     parser.add_argument("--depths", default="10,50,90", help="Needle depth percentages.")
     parser.add_argument("--port", type=int, default=18081, help="Local server port (default: 18081).")
     parser.add_argument("--out", type=Path, default=None, help="Output JSON path.")
@@ -229,7 +230,7 @@ def main() -> int:
             proc = subprocess.Popen(cmd, stdout=log_file, stderr=subprocess.STDOUT, text=True)
             wait_for_health(base_url, timeout_s=90.0)
 
-        para_counts = {length: find_paragraph_count(base_url, length) for length in lengths}
+        para_counts = {length: find_paragraph_count(base_url, length, args.chars_per_tok) for length in lengths}
 
         probe_idx = 0
         for length in lengths:
