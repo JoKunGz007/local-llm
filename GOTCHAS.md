@@ -103,3 +103,14 @@ is. If a GPU run ever disagrees with CPU, upgrade that one package first. The in
 - **Cause:** `0014-q12kv-flash-attn-and-numcols-hoist.patch` hoisted `NUM_COLS` in `bin/q12h-src/llama.cpp/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec.comp` (`#if K_PER_ITER == 8 && (defined(DATA_A_Q12H) || defined(DATA_A_Q11B) || defined(DATA_A_Q12KV))`) without calling `get_dm(ib, a_offset).x`; `Q11B`/`Q12KV` return `1.0`, whereas `Q12H` shift-offset blocks rely on `get_dm()` for their `2^(base-134)` scale (upstream `wcarsond/q12h` at `5874a3a` has no fix yet).
 - **Avoid:** Patch `mul_mat_vec.comp` locally to multiply `(dot(bv0_arr[j], v) + dot(bv1_arr[j], v2)) * get_dm(ib, a_offset).x` when `DATA_A_Q12H` is defined and rebuild `llama-server` / `llama-bench` (`cmake --build bin\q12h-src\build --config Release --target llama-server llama-bench -j 4`).
 - **Verify:** Both `-ctk q8_0 -ctv q8_0` and `-ctk q12kv -ctv q12kv` on `Vulkan0` return `'2 + 2 equals 4.'` (`finish_reason=stop`).
+
+## Desktop apps hold ~1.3 GB of dGPU VRAM even in Hybrid mode (2026-12-13)
+- **Symptom:** with no model loaded, `nvidia-smi` shows 1,357 / 8,192 MiB used and ~15 desktop apps (Edge, WebView2,
+  Claude, Spotify, Bitwarden, Terminal, Radeon Software…) as `C+G` on the RTX 3070, although LLT reports Hybrid on.
+- **Cause:** apps started while the external screen (wired to the dGPU) was in use stay on the dGPU until restarted.
+  Pure dGPU mode would be worse: every app and the desktop would then render there. Compute speed is unaffected either way.
+- **Avoid:** before a big-context or ceiling run, `tools/llm-gpu-mode.ps1 on` (sets those apps to Power saving / iGPU),
+  restart the apps it lists, and run `off` afterwards (restores the earlier preferences). Run it from a normal terminal:
+  the Claude app's shell sees a private copy of HKCU, so writes from there don't reach other apps.
+- **Check:** `tools/llm-gpu-mode.ps1 status` (VRAM used + apps still on the dGPU). Not yet measured: how much VRAM a
+  full restart actually frees.
