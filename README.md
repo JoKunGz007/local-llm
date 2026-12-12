@@ -2,6 +2,17 @@
 
 What can models running on this laptop actually do, measured rather than guessed?
 
+## Results so far, in short
+- **LLMs on an 8 GB GPU (llama.cpp):** an 18-task test set (coding, JSON and tool calls, reasoning, Thai)
+  run at temperature 0. Gemma 4 12B passed 18/18 at about 40 tokens/s; Qwen 3.5 9B passed 16/18 and handles
+  64K context; Qwen 3.5 4B passed 14/18 but runs at 70-98 tokens/s. A long-context recall test (a fact hidden
+  at 10%, 50% and 90% depth) passed 9/9 on each.
+- **Thai OCR:** local engines could not replace Google Cloud Vision on my own banking and delivery-app
+  screenshots (PaddleOCR 48 of 56 fields against Vision's 56 of 56), so my finance app keeps Vision.
+
+Scripts were written with Claude Code; I chose the questions, checked the answer keys by hand and decided
+what the numbers mean. Details and raw figures are in each experiment's `PLAN.md`.
+
 ## Hardware (read 2026-09-30)
 - Lenovo 82RD, Ryzen 7 6800H (8C/16T), 15.2 GB RAM, Windows 11 Home
 - RTX 3070 Laptop, **8 GB VRAM**, driver 546.92
