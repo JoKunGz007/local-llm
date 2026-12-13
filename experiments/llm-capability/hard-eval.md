@@ -91,11 +91,22 @@ dated memos / changelogs / staff records plus generated filler, sized by `--long
   | Qwen3.5-4B Q4_K_M (q8_0 KV) | 12/17 | 1/4 | 3/4 | 3/3 | 5/6 | 220 s | 79.7 |
   | Gemma 4 12B IQ4_XS (q8_0 KV) | 12/17 | 1/4 | 4/4 | 3/3 | 4/6 | 1,946 s | 33.5 |
   | Qwen4-35B-A3B UD-IQ2_XXS, `-ncmoe 28` (q4_0 KV) | **15/17** | 2/4 | 4/4 | 3/3 | **6/6** | 702 s | 26.4 |
+| same + `--spec-type draft-mtp` | **16/17** | 3/4 | 4/4 | 3/3 | **6/6** | 892 s | 40.9 |
 
   Gemma's long tasks took 142–594 s each (Qwen4: 45–199 s), far slower than its earlier 32K NIAH
   prefill, so it probably spilled into WDDM shared memory here; its wall time is suspect, not its
   answers (one wrong value at 16K, one ran out of tokens at 28K). Thai is at ceiling for all three;
   coding (`hc_expr_eval` failed everywhere) and long context separate the models.
+
+- `draft-mtp` run (2026-12-13, same flags, GPU mode not switched, apps left open): draft acceptance
+  mostly 0.75–0.99 (mean draft length ~3.5). Decode on short prompts rose from 25–30 to 44–53 tok/s
+  (~1.7×), at 16K to 29–38 and at 28K to 25–36. Coding passed `hc_expr_eval` this time but lost
+  4/12 on `hc_iso_duration`: one run each, so 16 vs 15 is noise. Wall time rose to 892 s because
+  long-prompt prefill decayed through the run (556 → 82 tok/s; the baseline run also decayed, 509 →
+  150). The GPU was not the limit late in the run (64–68 °C, SM clock ~700–900 MHz, 6,977 MiB peak), so
+  the CPU-side experts and mmap paging of the 21.8 GiB weights in 15.2 GB RAM are the likely cause, and
+  the MTP draft context adds memory pressure. Next: repeat the long tasks with heavy apps closed and
+  RAM logged, MTP on vs off back to back.
 
 ## Check before use
 `--self-test` passes; then one real run on Qwen3.5-4B (cheap) to see the loop and long-prompt sizing
