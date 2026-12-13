@@ -91,4 +91,5 @@ Follow-up inside [llm-capability](PLAN.md) testing whether lossless BF16 weight 
   - `Swift-Qwen4-35B-A3B-IQ2_XXS` (`models/gguf/Swift-Qwen4-35B-A3B-IQ2_XXS/`; part 2 is a hardlink to the identical Unsloth n-gram shard).
   - `sagittarius-a` DFlash2 drafter `models/gguf/drafters/Qwen4-35B-A3B-DFlash2-MXFP4.gguf` (`211 MiB`).
   - Strata `0.2.30` installer + `strata-q4-lite-0.1.79` CUDA 12 engine (`bin/strata/`, not installed).
+- **Downloading in `fetchbox` (queued 2026-12-13):** `#16` Strata `Qwen4-35B-A3B-Compact.strata` (11.49 GB) and `#17` `Qwen4-35B-A3B-PLE-Q4.gguf` (11.52 GB; a different file from Unsloth's table shard, so no hardlink) into `models/strata/`, from `strata-engine/Qwen4-35B-A3B-Strata`; `#18` Unsloth `mmproj-F16.gguf` (899 MB, vision for Qwen4) into `models/gguf/Qwen4-35B-A3B-UD-IQ2_XXS/`.
 - Test queue and engine options: [community-leads.md](community-leads.md).

@@ -126,7 +126,15 @@ dated memos / changelogs / staff records plus generated filler, sized by `--long
   0.4 GB median), so the weights page from NVMe. MTP gives no decode gain at 16–28K (29.7 vs 30.4)
   and reads 2.6× as much from disk; its last 28K task fell to 356 tok/s prefill and 19.7 tok/s
   decode. **Conclusion:** use `draft-mtp` for short prompts (chat, coding, tools: ~1.7×), leave it off
-  for long documents. More RAM is the real fix for long context. Next: repeat the long tasks with heavy apps closed and
+  for long documents. More RAM is the real fix for long context.
+
+- Gemini's suggested fix, same session: MTP + `--cache-ram 0` + `-ncmoe 30` + `-np 1`. 6/6, but **394 s**,
+  mean decode 25.0 tok/s, 28K prefill steady at ~420–440 tok/s, disk read 46.1 GB, available RAM
+  min/median 4 / 219 MB, VRAM 6,545 MiB. Failed every criterion it set (≤265 s, ≤24 GB read, ≥500 tok/s).
+  Moving two more layers of experts to the CPU puts more weight in RAM, so paging got worse;
+  `--cache-ram 0` did not offset it. The best long-prompt setup is still MTP off at `-ncmoe 28`. The
+  next thing to try goes the other way: fewer CPU experts (lower `-ncmoe`) paid for with a shorter
+  context (16K) or `-ub 1024`. Next: repeat the long tasks with heavy apps closed and
   RAM logged, MTP on vs off back to back.
 
 ## Check before use
