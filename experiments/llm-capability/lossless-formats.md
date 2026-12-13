@@ -53,6 +53,6 @@ Follow-up inside [llm-capability](PLAN.md) testing whether lossless BF16 weight 
 
 ## Pending Downloads & Next Benchmarks
 - **Verified & benchmarked:** `#7` `gemma-4-E2B-it-Q4_K_M.gguf` (`2.89 GiB`).
-- **Active `fetchbox` queue:**
-  - `#9` `NVIDIA-Nemotron-3.5-Bolt-E4B-UD-Q4_K_XL.gguf` (`4.71 GiB`, downloading) & `#8` `gemma-4-E4B-it-Q4_K_M.gguf` (`4.64 GiB`, queued) — Bolt E4B vs Gemma 4 E4B on CUDA `b13099`.
-  - `#10` + `#11` `Qwen4-35B-A3B-UD-IQ2_XXS` (`11.06 GiB` + `10.73 GiB`, queued) — MoE + NVMe-streamed engram ceiling test (`--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU -ncmoe ... -ctk q4_0 -ctv q4_0`, closing heavy desktop apps first; pre-flighted `bin/llama-cpp/llama-server.exe` `b13099` and confirmed `-lm/--load-mode`, `-lzm/--lazy-mode`, `-ot/--override-tensor`, and `-ncmoe/--n-cpu-moe` are all supported).
+- **Downloaded, verified (SHA-256), not yet benchmarked (2026-12-13):**
+  - `NVIDIA-Nemotron-3.5-Bolt-E4B-UD-Q4_K_XL.gguf` (`4.71 GiB`) & `gemma-4-E4B-it-Q4_K_M.gguf` (`4.64 GiB`) — Bolt E4B vs Gemma 4 E4B on CUDA `b13099`.
+  - `Qwen4-35B-A3B-UD-IQ2_XXS` (`11.06 GiB` + `10.73 GiB`, two parts) — MoE + NVMe-streamed engram ceiling test (`--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU -ncmoe ... -ctk q4_0 -ctv q4_0`, closing heavy desktop apps first and running `tools/llm-gpu-mode.ps1 on`; pre-flighted `bin/llama-cpp/llama-server.exe` `b13099` and confirmed `-lm/--load-mode`, `-lzm/--lazy-mode`, `-ot/--override-tensor`, and `-ncmoe/--n-cpu-moe` are all supported).

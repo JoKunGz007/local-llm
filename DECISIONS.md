@@ -100,3 +100,12 @@ How:
 - **Long-context (`32K`) & fast prompt-eval daily driver:** `Qwen3.5-9B-UD-Q4_K_XL.gguf` (`--ngl 99 -c 32768`; `9/9` NIAH up to `31.5K`, **16/18** capability, `43–57 tok/s`, `4.367` vs `3.111` Thai chars/token).
 - **Low-VRAM / shared-GPU companion:** `Qwen3.5-4B-Q4_K_M.gguf` (`~5.0–5.3 GiB` peak VRAM up to `32K`, `69–98 tok/s`, `9/9` NIAH, **14/18** capability).
 Evidence: `experiments/llm-capability/PLAN.md`, `experiments/llm-capability/bench_hw.py`, `experiments/llm-capability/bench_niah.py`, `experiments/llm-capability/bench_cap.py`.
+
+## D-011 · 2026-12-13 · Stay in Hybrid mode; free dGPU VRAM per run instead
+Why: CUDA speed is the same in every mode; only free VRAM differs. dGPU-only would put the whole desktop
+on the RTX 3070; iGPU-only (`llt feature set hybrid-mode onigpuonly`) powers it off, so no CUDA and no
+external monitor (it is on HDMI, which `Win32_VideoController` shows driven by the NVIDIA adapter).
+How: Hybrid `on` stays. Before big-context or ceiling runs, `tools/llm-gpu-mode.ps1 on`, restart the apps it
+lists, `off` after. dwm/Explorer (~620 MiB of the ~1.6 GB idle use) stay on the dGPU while the external
+monitor is in use. Rejected: testing USB-C video ports wired to the iGPU (owner, 2026-12-13).
+Evidence: GOTCHAS § Desktop apps hold ~1.3 GB; `\GPU Process Memory(*)\Dedicated Usage` counters 2026-12-13.
