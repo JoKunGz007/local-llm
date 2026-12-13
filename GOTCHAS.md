@@ -142,3 +142,12 @@ Inserting tasks silently broke a self-test check that used `TASKS[4]`; look task
 code is appended after the model's code in one namespace, so helpers named like `_bad` can be overridden by
 a candidate; new suites use the `_ht_` prefix. Result files: v2 default names start `hard_v2_` (plus `_gp`
 with `--grounding-prompt`), and an existing file is not overwritten without `--overwrite`.
+
+## PIL here has no raqm: Thai stacked marks drop in rendered images (2026-12-14)
+`bench_vision.py` draws its synthetic images with PIL, which on this machine lacks libraqm, so Thai tone marks
+and upper vowels are dropped or misplaced. The scored fields (digits, Latin text) still render correctly; don't
+add Thai-text fields to vision golds without checking the rendering first. Check: `PIL.features.check('raqm')`.
+
+## `bench_cap.build_server_cmd` has no `--mmproj` (2026-12-14)
+Vision runs need the projector; `bench_vision.py` appends `--mmproj` (and `--no-mmproj-offload` on fallback)
+itself. Other scripts reusing `build_server_cmd` won't load vision unless they do the same.

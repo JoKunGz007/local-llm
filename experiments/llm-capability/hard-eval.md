@@ -24,7 +24,7 @@ script; no real data.
   fail); exit non-zero on any mismatch. Tool tasks are tested by replaying a scripted gold call
   sequence through the tool loop.
 
-## v2.1 (2026-12-13, current) — 27 tasks, 31 after expansion
+## v2.1 (2026-12-13, current; run 2026-12-14) — 27 tasks, 31 after expansion
 Built from the PLAN § Later fix list (Gemini consult on v2 results). `metadata.eval_version` = `v2.1`,
 default output `out/hard_v2.1_*.json`. **Not comparable with v2** on coding, long, Thai and grounding; v2
 files stay as the v2 baseline.
@@ -41,6 +41,47 @@ files stay as the v2 baseline.
   matches return, list them and ask which the user wants. If a tool returns a format error fixable from the
   user's message, retry with corrected arguments."
 - Self-test: 216 checks.
+
+### v2.1 results (2026-12-14, overnight queue, downloads idle)
+Unattended queue (`.tmp/queue_v21.sh`, 23 runs, 00:37–03:07, all exit 0), files `out/v21_*.json`. Qwen4 =
+UD-IQ2_XXS, q4_0 KV, 32K, short at `-ncmoe 28` + `draft-mtp`, long at `-ncmoe 24` MTP off. Gemma 12B
+q4_0 KV. Points = sum of partial scores. Cell = passed (points).
+
+| Model (settings) | Total | Points | Macro | Coding | Tools | Thai | Grounding | Long | Wall | Mean tg |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Qwen4-35B-A3B**, reasoning off (short + long) | **26/31** | **28.0** | **0.88** | 6/9 (7.5) | 7/7 | 2/3 (2.5) | 3/4 | 8/8 | 348 + 377 s | 37.8 / 28.3 |
+| Gemma 4 12B, budget 512 | 25/31 | 25.2 | 0.87 | 5/9 (5.2) | 7/7 | 3/3 | 4/4 | 6/8 | 1,504 s | 35.2 |
+| Nemotron-3.5-Bolt E4B, off | 20/31 | 23.0 | 0.78 | 3/9 (4.5) | 4/7 (5.5) | 3/3 | 3/4 | 7/8 | 474 s | 56.0 |
+| Qwen3.5-9B, off | 21/31 | 22.8 | 0.73 | 4/9 (5.8) | 4/7 | 2/3 (2.0) | 3/4 | 8/8 | 1,193 s | 42.9 |
+| Gemma 4 E4B, off | 16/31 | 20.9 | 0.73 | 2/9 (5.1) | 3/7 (4.8) | 3/3 | 3/4 | 5/8 | 549 s | 57.8 |
+| Qwen3.5-4B, off | 16/31 | 20.3 | 0.68 | 2/9 (4.7) | 3/7 (3.3) | 1/3 (2.2) | 3/4 | 7/8 | 585 s | 71.6 |
+| Gemma 4 E2B, off | 17/31 | 18.8 | 0.65 | 4/9 (5.1) | 5/7 (5.5) | 2/3 (2.2) | 3/4 | 3/8 | 416 s | 98.0 |
+
+Reasoning settings, short categories only (coding + tools + Thai + grounding, 23 tasks; Qwen4 rb512 skipped tools):
+
+| Model | Off | Budget 512 |
+|---|---:|---:|
+| Qwen4 (coding + Thai + grounding, 16 tasks) | 13.0 (11/16) | 12.2 (10/16), coding 7.5 → 5.4 |
+| Gemma 4 12B | 19.8 (16/23) | 19.2 (19/23): coding 6.8 → 5.2, grounding 3 → 4 |
+| Qwen3.5-9B | 14.8 (13/23) | **18.1** (16/23): tools 4 → 7 |
+
+`--grounding-prompt` (tools / grounding, plain → with prompt): Qwen4 7/7, 3/4 → 7/7, 3/4; Gemma 12B b512
+7/7, 4/4 → same; Qwen3.5-9B off **4 → 7**/7, 3/4 → 3/4; Qwen3.5-9B b512 7/7, 4/4 → 5.3/7, 3/4 (worse);
+Qwen3.5-4B **3.3 → 6.7**, 3 → 3; Nemotron E4B 5.5 → 5.5, 3 → 3; Gemma E4B 4.8 → 4.8, 3 → 4; Gemma E2B
+5.5 → 5.5, 3 → 4.
+
+- **Ranking holds:** Qwen4 > Gemma 12B (3 points, at the tie edge; Qwen4 also leads macro and coding partial
+  and is 2× faster on wall time) > Nemotron E4B ≈ Qwen3.5-9B > Gemma E4B ≈ Qwen3.5-4B > Gemma E2B.
+- **Noise:** the Qwen4 repeat run gave the same pass set and points on coding + Thai + grounding (13.0 both).
+  At temperature 0 run-to-run noise is about zero; the MTP-off check failing one coding task that MTP-on
+  passed shows numeric-path changes still flip single tasks.
+- **Thai v2.1 now separates:** Gemma 12B and both E4Bs 3/3; `th_be_deadlines` still fails for most.
+- **`hg_counterfactual_calc` is the discriminating grounding task:** failed by every model except Gemma 12B
+  with reasoning on and Gemma E4B / E2B with the grounding prompt.
+- **MTP decode drop explained:** with downloads idle, MTP on 48.6 tok/s vs off 35.8 on `hc_multibug` +
+  `hc_expr_eval` (acceptance 0.90). The v2 drop to 22.7 was contention from the parallel downloads.
+- **Vision** (`bench_vision.py`, Qwen4 + mmproj, `-ncmoe 34`, ctx 8192, synthetic images): 4/5, mean 0.93,
+  25.3 tok/s; the miss was the date field on the Thai invoice.
 
 ## v2 (2026-12-13, superseded by v2.1) — 26 tasks, 30 after 16K/28K expansion
 v1 (below, kept for history) saturated on Thai and tools. v2 scores are **not comparable** with v1 files
