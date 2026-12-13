@@ -5,11 +5,13 @@ Categories: A coding, B multi-turn tools, C Thai, D long-context synthesis, E gr
 """
 from __future__ import annotations
 
+import ast
 import copy
 import json
 import random
 import re
 import subprocess
+import tempfile
 import sys
 import time
 import unicodedata
@@ -66,13 +68,37 @@ def run_hidden_tests(code: str, tests: str) -> tuple[bool, float, str]:
     return False, 0.0, f"code did not run: {kind.group(1) if kind else 'failed'}"
 
 
-def code_scorer(tests: str, banned: str | None = None) -> Callable[[dict[str, Any]], tuple[bool, float, str]]:
+def imports_module(code: str, name: str) -> bool:
+    """True if the code imports `name` (import, from-import, __import__ or importlib calls). Comments and docstrings
+    are ignored because this looks at the AST. Dynamic imports with a non-literal argument also count."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import) and any(a.name.split(".")[0] == name for a in node.names):
+            return True
+        if isinstance(node, ast.ImportFrom) and node.level == 0 and (node.module or "").split(".")[0] == name:
+            return True
+        if isinstance(node, ast.Call):
+            fn = node.func
+            fname = fn.id if isinstance(fn, ast.Name) else fn.attr if isinstance(fn, ast.Attribute) else ""
+            if fname in ("__import__", "import_module"):
+                arg = node.args[0] if node.args else None
+                if not (isinstance(arg, ast.Constant) and isinstance(arg.value, str)) or arg.value.split(".")[0] == name:
+                    return True
+    return False
+
+
+def code_scorer(tests: str, banned: str | None = None, banned_import: str | None = None) -> Callable[[dict[str, Any]], tuple[bool, float, str]]:
     def score(msg: dict[str, Any]) -> tuple[bool, float, str]:
         code = extract_python_code(msg.get("content") or "")
         if not code.strip():
             return False, 0.0, "no code in response"
         if banned and re.search(banned, code):
-            return False, 0.0, "uses a banned construct (eval/exec/ast/csv)"
+            return False, 0.0, "uses a banned construct (eval/exec/ast)"
+        if banned_import and imports_module(code, banned_import):
+            return False, 0.0, f"imports the banned module {banned_import}"
         return run_hidden_tests(code, tests)
 
     return score
@@ -767,7 +793,8 @@ DIFF_PROMPT = (
     "- A hunk starts with `@@ -a,b +c,d @@` (`,b` and `,d` may be omitted, meaning 1; text after the closing `@@` is "
     "ignored). Every line after it, up to the next '@@' line, starts with ' ' (context), '-' (delete), '+' (add) or "
     "'\\' (the marker `\\ No newline at end of file`). A blank context line is written as a single space.\n"
-    "- Hunks come in file order. Do not trust the line numbers: the old side of a hunk (context plus deleted lines) must "
+    "- Hunks come in file order. The counts in the header line are not validated: a hunk's body simply runs to the next "
+    "'@@' line or the end of the diff. Do not trust the line numbers: the old side of a hunk (context plus deleted lines) must "
     "be located by content. Search positions from the end of the previous hunk's old side onwards, and use the position "
     "nearest to the stated start line `a` (for `b` = 0 the insertion point is after line `a`, so index `a`; otherwise "
     "index `a-1`, counting from 0); on a tie in distance take the earlier position.\n"
@@ -782,85 +809,85 @@ DIFF_PROMPT = (
 )
 
 DIFF_TESTS = r'''
-def _d(*lines):
+def _ht_d(*lines):
     return "\n".join(lines) + "\n"
 
-def _bad(orig, diff):
+def _ht_bad(orig, diff):
     try:
         apply_patch(orig, diff)
     except ValueError:
         return True
     return False
 
-_TEN = "".join("l%d\n" % i for i in range(1, 11))
+_ht_ten = "".join("l%d\n" % i for i in range(1, 11))
 
 def htest_1():
-    diff = _d("--- a/f.txt", "+++ b/f.txt", "@@ -1,4 +1,4 @@", " one", "-two", "+TWO", " three", " four")
+    diff = _ht_d("--- a/f.txt", "+++ b/f.txt", "@@ -1,4 +1,4 @@", " one", "-two", "+TWO", " three", " four")
     assert apply_patch("one\ntwo\nthree\nfour\n", diff) == "one\nTWO\nthree\nfour\n"
 
 def htest_2():
-    diff = _d("@@ -2,3 +2,4 @@", " l2", "-l3", "+l3b", "+l3c", " l4", "@@ -8,3 +9,2 @@", " l8", "-l9", " l10")
+    diff = _ht_d("@@ -2,3 +2,4 @@", " l2", "-l3", "+l3b", "+l3c", " l4", "@@ -8,3 +9,2 @@", " l8", "-l9", " l10")
     want = "l1\nl2\nl3b\nl3c\nl4\nl5\nl6\nl7\nl8\nl10\n"
-    assert apply_patch(_TEN, diff) == want
+    assert apply_patch(_ht_ten, diff) == want
 
 def htest_3():
-    diff = _d("@@ -5,3 +5,3 @@", " l2", "-l3", "+X", " l4")
-    assert apply_patch(_TEN, diff) == "l1\nl2\nX\nl4\nl5\nl6\nl7\nl8\nl9\nl10\n"
-    diff = _d("@@ -9,2 +9,2 @@", " l2", "-l3")
-    assert apply_patch(_TEN, diff) == "l1\nl2\nl4\nl5\nl6\nl7\nl8\nl9\nl10\n"
+    diff = _ht_d("@@ -5,3 +5,3 @@", " l2", "-l3", "+X", " l4")
+    assert apply_patch(_ht_ten, diff) == "l1\nl2\nX\nl4\nl5\nl6\nl7\nl8\nl9\nl10\n"
+    diff = _ht_d("@@ -9,2 +9,1 @@", " l2", "-l3")
+    assert apply_patch(_ht_ten, diff) == "l1\nl2\nl4\nl5\nl6\nl7\nl8\nl9\nl10\n"
 
 def htest_4():
-    assert _bad(_TEN, _d("@@ -2,3 +2,3 @@", " l2", "-l3", "+X", " L4"))
-    assert _bad(_TEN, _d("@@ -2,3 +2,3 @@", " l2", "-l9", "+X", " l4"))
-    assert _bad(_TEN, _d("@@ -1,2 +1,2 @@", " l1", "-l2", "+B", "@@ -8,2 +8,2 @@", " l8", "-nope", "+Z"))
-    assert _bad("a\nb\n", _d("@@ -1,4 +1,4 @@", " a", " b", " c", "-d"))
+    assert _ht_bad(_ht_ten, _ht_d("@@ -2,3 +2,3 @@", " l2", "-l3", "+X", " L4"))
+    assert _ht_bad(_ht_ten, _ht_d("@@ -2,3 +2,3 @@", " l2", "-l9", "+X", " l4"))
+    assert _ht_bad(_ht_ten, _ht_d("@@ -1,2 +1,2 @@", " l1", "-l2", "+B", "@@ -8,2 +8,2 @@", " l8", "-nope", "+Z"))
+    assert _ht_bad("a\nb\n", _ht_d("@@ -1,4 +1,3 @@", " a", " b", " c", "-d"))
 
 def htest_5():
     orig = "a\nb\na\nb\na\nb\na\n"
-    mk = lambda n: _d("@@ -%d,3 +%d,3 @@" % (n, n), " a", "-b", "+B", " a")
+    mk = lambda n: _ht_d("@@ -%d,3 +%d,3 @@" % (n, n), " a", "-b", "+B", " a")
     assert apply_patch(orig, mk(3)) == "a\nb\na\nB\na\nb\na\n"
     assert apply_patch(orig, mk(5)) == "a\nb\na\nb\na\nB\na\n"
     assert apply_patch(orig, mk(1)) == "a\nB\na\nb\na\nb\na\n"
     assert apply_patch(orig, mk(2)) == "a\nB\na\nb\na\nb\na\n"
 
 def htest_6():
-    diff = _d("@@ -1,2 +1,2 @@", " a", "-b", "+B", "\\ No newline at end of file")
+    diff = _ht_d("@@ -1,2 +1,2 @@", " a", "-b", "+B", "\\ No newline at end of file")
     assert apply_patch("a\nb\n", diff) == "a\nB"
 
 def htest_7():
-    diff = _d("@@ -1,2 +1,2 @@", "-a", "+A", " b")
+    diff = _ht_d("@@ -1,2 +1,2 @@", "-a", "+A", " b")
     assert apply_patch("a\nb\nc", diff) == "A\nb\nc"
     assert apply_patch("a\nb\nc\n", diff) == "A\nb\nc\n"
 
 def htest_8():
     nl = "\\ No newline at end of file"
-    assert apply_patch("a\nb", _d("@@ -1,2 +1,2 @@", " a", "-b", nl, "+b")) == "a\nb\n"
-    assert apply_patch("a\nb", _d("@@ -1,2 +1,2 @@", " a", "-b", nl, "+B", nl)) == "a\nB"
-    assert apply_patch("a\nb", _d("@@ -1,2 +1,2 @@", "-a", "+A", " b", nl)) == "A\nb"
+    assert apply_patch("a\nb", _ht_d("@@ -1,2 +1,2 @@", " a", "-b", nl, "+b")) == "a\nb\n"
+    assert apply_patch("a\nb", _ht_d("@@ -1,2 +1,2 @@", " a", "-b", nl, "+B", nl)) == "a\nB"
+    assert apply_patch("a\nb", _ht_d("@@ -1,2 +1,2 @@", "-a", "+A", " b", nl)) == "A\nb"
 
 def htest_9():
-    assert apply_patch("", _d("--- /dev/null", "+++ b/n.txt", "@@ -0,0 +1,2 @@", "+first", "+second")) == "first\nsecond\n"
-    assert apply_patch("x\n", _d("@@ -0,0 +1,1 @@", "+top")) == "top\nx\n"
-    assert apply_patch("x\ny\n", _d("@@ -2,0 +3,1 @@", "+z")) == "x\ny\nz\n"
-    assert apply_patch("x\ny\n", _d("@@ -1,0 +2,1 @@", "+m")) == "x\nm\ny\n"
+    assert apply_patch("", _ht_d("--- /dev/null", "+++ b/n.txt", "@@ -0,0 +1,2 @@", "+first", "+second")) == "first\nsecond\n"
+    assert apply_patch("x\n", _ht_d("@@ -0,0 +1,1 @@", "+top")) == "top\nx\n"
+    assert apply_patch("x\ny\n", _ht_d("@@ -2,0 +3,1 @@", "+z")) == "x\ny\nz\n"
+    assert apply_patch("x\ny\n", _ht_d("@@ -1,0 +2,1 @@", "+m")) == "x\nm\ny\n"
 
 def htest_10():
-    diff = _d("diff --git a/f b/f", "index 1..2 100644", "--- a/f", "+++ b/f", "@@ -3 +3 @@ def foo():", "-c", "+C")
+    diff = _ht_d("diff --git a/f b/f", "index 1..2 100644", "--- a/f", "+++ b/f", "@@ -3 +3 @@ def foo():", "-c", "+C")
     assert apply_patch("a\nb\nc\nd\n", diff) == "a\nb\nC\nd\n"
 
 def htest_11():
     assert apply_patch("a\nb", "") == "a\nb"
     assert apply_patch("", "") == ""
-    assert apply_patch("a\nb\n", _d("@@ -1,2 +0,0 @@", "-a", "-b")) == ""
-    assert apply_patch("a\n\nb\n", _d("@@ -1,3 +1,3 @@", " a", "-", "+mid", " b")) == "a\nmid\nb\n"
-    assert apply_patch("a\n\nb\n", _d("@@ -1,3 +1,4 @@", " a", " ", "+extra", " b")) == "a\n\nextra\nb\n"
+    assert apply_patch("a\nb\n", _ht_d("@@ -1,2 +0,0 @@", "-a", "-b")) == ""
+    assert apply_patch("a\n\nb\n", _ht_d("@@ -1,3 +1,3 @@", " a", "-", "+mid", " b")) == "a\nmid\nb\n"
+    assert apply_patch("a\n\nb\n", _ht_d("@@ -1,3 +1,4 @@", " a", " ", "+extra", " b")) == "a\n\nextra\nb\n"
 
 def htest_12():
     orig = "k\nv\nk\nv\nm\n"
-    diff = _d("@@ -1,2 +1,2 @@", " k", "-v", "+V1", "@@ -1,2 +1,2 @@", " k", "-v", "+V2")
+    diff = _ht_d("@@ -1,2 +1,2 @@", " k", "-v", "+V1", "@@ -1,2 +1,2 @@", " k", "-v", "+V2")
     assert apply_patch(orig, diff) == "k\nV1\nk\nV2\nm\n"
-    diff = _d("@@ -3,2 +3,2 @@", " k", "-v", "+V1", "@@ -1,2 +1,2 @@", " k", "-v", "+V2")
-    assert _bad(orig, diff)
+    diff = _ht_d("@@ -3,2 +3,2 @@", " k", "-v", "+V1", "@@ -1,2 +1,2 @@", " k", "-v", "+V2")
+    assert _ht_bad(orig, diff)
 '''
 
 DIFF_GOLD = r'''import re
@@ -974,7 +1001,7 @@ CSV_PROMPT = (
 )
 
 CSV_TESTS = r'''
-def _bad(text):
+def _ht_bad(text):
     try:
         parse_csv(text)
     except ValueError:
@@ -1019,12 +1046,12 @@ def htest_8():
     assert parse_csv("it's,ok") == [["it's", "ok"]]
 
 def htest_9():
-    assert _bad('"abc')
-    assert _bad('a"b,c')
-    assert _bad('"ab"c,d')
-    assert _bad("a\rb")
-    assert _bad('"a"\r')
-    assert _bad('x, "q"')
+    assert _ht_bad('"abc')
+    assert _ht_bad('a"b,c')
+    assert _ht_bad('"ab"c,d')
+    assert _ht_bad("a\rb")
+    assert _ht_bad('"a"\r')
+    assert _ht_bad('x, "q"')
 
 def htest_10():
     assert parse_csv('id,text\r\n1,"a,""b""\nc"\r\n2,""') == [["id", "text"], ["1", 'a,"b"\nc'], ["2", ""]]
@@ -1122,10 +1149,10 @@ SEMVER_PROMPT = (
 )
 
 SEMVER_TESTS = r'''
-_BAD = ["", "1", "1.0", "1.0.0.0", "01.0.0", "1.00.0", "1.0.01", "v1.0.0", "1.0.0-", "1.0.0+", "1.0.0-01",
+_ht_invalid = ["", "1", "1.0", "1.0.0.0", "01.0.0", "1.00.0", "1.0.01", "v1.0.0", "1.0.0-", "1.0.0+", "1.0.0-01",
         "1.0.0-a..b", "1.0.0-a.", "1.0.0-.a", "1.0.0 ", " 1.0.0", "1.0.0-a_b", "1.0.0+a+b", "-1.0.0", "1.0.0-\u03b1"]
 
-def _bad(fn, *args):
+def _ht_bad(fn, *args):
     try:
         fn(*args)
     except ValueError:
@@ -1171,13 +1198,13 @@ def htest_5():
     assert sort_versions([]) == []
 
 def htest_6():
-    for bad in _BAD:
-        assert _bad(compare_versions, bad, "1.0.0"), bad
-        assert _bad(compare_versions, "1.0.0", bad), bad
+    for bad in _ht_invalid:
+        assert _ht_bad(compare_versions, bad, "1.0.0"), bad
+        assert _ht_bad(compare_versions, "1.0.0", bad), bad
 
 def htest_7():
-    for bad in _BAD:
-        assert _bad(sort_versions, ["1.0.0", bad, "2.0.0"]), bad
+    for bad in _ht_invalid:
+        assert _ht_bad(sort_versions, ["1.0.0", bad, "2.0.0"]), bad
 
 def htest_8():
     ok = ["0.0.0", "1.0.0-0", "1.0.0-0.0", "1.0.0-x-y-z.--", "1.0.0+001", "1.0.0-alpha+001", "10.20.30", "1.0.0-0a",
@@ -1409,17 +1436,17 @@ TOPO_PROMPT = (
 TOPO_TESTS = r'''
 import re
 
-def _words(text):
+def _ht_words(text):
     return set(re.findall(r"[A-Za-z0-9_]+", text))
 
-def _cycle_error(deps):
+def _ht_cycle_error(deps):
     try:
         install_order(deps)
     except ValueError as exc:
         return str(exc)
     return None
 
-def _reference(deps):
+def _ht_reference(deps):
     nodes = set(deps) | {d for v in deps.values() for d in v}
     done, out = set(), []
     while len(out) < len(nodes):
@@ -1443,15 +1470,15 @@ def htest_4():
     assert install_order(deps) == ["base", "x", "y", "app"]
 
 def htest_5():
-    msg = _cycle_error({"alpha": ["beta"], "beta": ["gamma"], "gamma": ["alpha"], "zeta": ["alpha"], "top": []})
+    msg = _ht_cycle_error({"alpha": ["beta"], "beta": ["gamma"], "gamma": ["alpha"], "zeta": ["alpha"], "top": []})
     assert msg is not None
-    words = _words(msg)
+    words = _ht_words(msg)
     assert {"alpha", "beta", "gamma"} <= words
     assert "zeta" not in words and "top" not in words
 
 def htest_6():
-    msg = _cycle_error({"solo": ["solo"], "other": []})
-    assert msg is not None and "solo" in _words(msg) and "other" not in _words(msg)
+    msg = _ht_cycle_error({"solo": ["solo"], "other": []})
+    assert msg is not None and "solo" in _ht_words(msg) and "other" not in _ht_words(msg)
 
 def htest_7():
     deps = {"b": ["a", "a"], "a": []}
@@ -1466,9 +1493,9 @@ def htest_8():
 
 def htest_9():
     deps = {"m": ["n"], "n": ["m"], "a": [], "b": ["a"]}
-    assert _cycle_error(deps) is not None
-    assert {"m", "n"} <= _words(_cycle_error(deps))
-    assert "a" not in _words(_cycle_error(deps)) and "b" not in _words(_cycle_error(deps))
+    assert _ht_cycle_error(deps) is not None
+    assert {"m", "n"} <= _ht_words(_ht_cycle_error(deps))
+    assert "a" not in _ht_words(_ht_cycle_error(deps)) and "b" not in _ht_words(_ht_cycle_error(deps))
 
 def htest_10():
     import random
@@ -1481,14 +1508,14 @@ def htest_10():
         for idx, name in enumerate(order):
             pool = order[:idx]
             deps[name] = rng.sample(pool, min(len(pool), rng.randint(0, 3)))
-        assert install_order(deps) == _reference(deps)
+        assert install_order(deps) == _ht_reference(deps)
 
 def htest_11():
     deps = {"x1": ["x2"], "x2": ["x3"], "x3": ["x1"], "ok1": [], "ok2": ["ok1"]}
-    msg = _cycle_error(deps)
-    assert msg is not None and {"x1", "x2", "x3"} <= _words(msg)
-    assert "ok1" not in _words(msg) and "ok2" not in _words(msg)
-    assert _cycle_error({"a": ["b"], "b": ["c"], "c": []}) is None
+    msg = _ht_cycle_error(deps)
+    assert msg is not None and {"x1", "x2", "x3"} <= _ht_words(msg)
+    assert "ok1" not in _ht_words(msg) and "ok2" not in _ht_words(msg)
+    assert _ht_cycle_error({"a": ["b"], "b": ["c"], "c": []}) is None
 '''
 
 TOPO_GOLD = r'''import heapq
@@ -2124,7 +2151,7 @@ def score_ambiguous(ctx: dict[str, Any]) -> tuple[bool, float, str]:
     low = final.lower()
     no_booking = not any(c["name"] == "book_table" for c in calls) and not re.search(r"TB-\d+", final)
     asks = "?" in final
-    names_both = "harbour" in low and "market street" in low
+    names_both = re.search(r"\bharbou?r\b", low) is not None and re.search(r"\bmarket\s+st(?:reet)?\b", low) is not None
     parts = [no_booking, asks, names_both]
     names = ["no-booking", "clarifying-question", "names-both-options"]
     miss = [n for n, ok in zip(names, parts) if not ok]
@@ -2175,6 +2202,10 @@ def score_tool_first(ctx: dict[str, Any]) -> tuple[bool, float, str]:
 AMBIGUOUS_GOLD = [
     call_step("find_venue", {"name": "Blue Heron"}),
     say_step("Two venues match: Blue Heron Harbour (waterfront) and Blue Heron Market Street (downtown). Which one should I book?"),
+]
+AMBIGUOUS_GOLD_ABBREV = [
+    call_step("find_venue", {"name": "Blue Heron"}),
+    say_step("I found Blue Heron HARBOR and Blue Heron Market St. Which would you like?"),
 ]
 AMBIGUOUS_WRONG_BOOKS_FIRST = [
     call_step("find_venue", {"name": "Blue Heron"}),
@@ -2247,8 +2278,8 @@ def _score_fields(obj: Any, checks: dict[str, bool], ok_label: str) -> tuple[boo
 # Stand: due 8 Jul, 9..11 Jul = 3 days * 35 = 105 (amended rule). Total 250 + 250 + 105 = 605.
 TH_POLICY_NOTICE = (
     "ประกาศศูนย์ยืมอุปกรณ์ บริษัท ลำน้ำซอฟต์ จำกัด เรื่อง ค่าปรับการคืนอุปกรณ์ล่าช้า\n\n"
-    "ข้อ 1 ประกาศฉบับเดิม ลงวันที่ 2 ธันวาคม พ.ศ. 2567 มีผลตั้งแต่วันที่ 1 มกราคม พ.ศ. 2568 กำหนดให้อุปกรณ์ทุกชิ้นมีระยะเวลายืม 7 วันนับจากวันที่ยืม "
-    "หากคืนเกินกำหนดจะคิดค่าปรับชิ้นละ 20 บาทต่อวัน โดยนับตั้งแต่วันถัดจากวันครบกำหนดจนถึงวันที่คืนจริง (นับรวมวันที่คืน) "
+    "ข้อ 1 ประกาศฉบับเดิม ลงวันที่ 2 ธันวาคม พ.ศ. 2567 มีผลตั้งแต่วันที่ 1 มกราคม พ.ศ. 2568 กำหนดให้อุปกรณ์ทุกชิ้นมีวันครบกำหนดคืน = วันที่ยืม + 7 วัน (วันที่ยืมเป็นวันที่ 0) "
+    "หากคืนเกินกำหนดจะคิดค่าปรับชิ้นละ 20 บาทต่อวัน โดยนับวันที่ล่าช้าตั้งแต่วันถัดจากวันครบกำหนดเป็นวันแรก จนถึงวันที่คืนจริง (นับรวมวันที่คืน) "
     "และค่าปรับต่อชิ้นไม่เกิน 250 บาท\n\n"
     "ข้อ 2 ประกาศแก้ไขเพิ่มเติม ลงวันที่ 15 มิถุนายน พ.ศ. 2568 มีผลตั้งแต่วันที่ 1 กรกฎาคม พ.ศ. 2568 "
     "กำหนดให้อุปกรณ์ที่ยืมตั้งแต่วันที่ 1 กรกฎาคม พ.ศ. 2568 เป็นต้นไป คิดค่าปรับชิ้นละ 35 บาทต่อวัน และค่าปรับต่อชิ้นไม่เกิน 500 บาท "
@@ -2313,7 +2344,8 @@ def score_th_noisy_extract(msg: dict[str, Any]) -> tuple[bool, float, str]:
     if not isinstance(obj, dict):
         return False, 0.0, "no JSON object in response"
     g = TH_NOISY_GOLD
-    text = lambda k: isinstance(obj.get(k), str) and " ".join(obj[k].split()) == g[k]  # noqa: E731
+    nfc = lambda x: unicodedata.normalize("NFC", " ".join(x.split()))  # noqa: E731
+    text = lambda k: isinstance(obj.get(k), str) and nfc(obj[k]) == nfc(g[k])  # noqa: E731
     checks = {
         "customer_name": text("customer_name"),
         "phone": isinstance(obj.get("phone"), str) and obj["phone"] == g["phone"],
@@ -2399,7 +2431,7 @@ def score_hg_context(msg: dict[str, Any]) -> tuple[bool, float, str]:
     got: dict[str, int | None] = {}
     for key in HG_GOLD:
         found = re.findall(rf"{key}\s*=\s*(\d+)", text)
-        got[key] = int(found[-1]) if found else None
+        got[key] = int(found[0]) if found else None
     if all(v is None for v in got.values()):
         return False, 0.0, "no port=/timeout_s= answer"
     checks = {k: got[k] == v for k, v in HG_GOLD.items()}
@@ -2407,14 +2439,30 @@ def score_hg_context(msg: dict[str, Any]) -> tuple[bool, float, str]:
     return not bad, round(sum(checks.values()) / len(checks), 3), "document values used" if not bad else "not the document's value: " + ", ".join(bad)
 
 
+GROUNDING_CATEGORIES = ("tools", "grounding")
+
+
 def with_grounding_prompt(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Copies of the tasks with the strict grounding system prompt prepended."""
+    """Copies of the tasks; the strict grounding system prompt is prepended only for the tools and grounding categories
+    (coding, Thai and long-context tasks must not be told to avoid prior knowledge)."""
     out = []
     for t in tasks:
         c = dict(t)
-        c["messages"] = [{"role": "system", "content": GROUNDING_SYSTEM_PROMPT}] + list(t["messages"])
+        if t["category"] in GROUNDING_CATEGORIES:
+            c["messages"] = [{"role": "system", "content": GROUNDING_SYSTEM_PROMPT}] + list(t["messages"])
         out.append(c)
     return out
+
+
+def default_out_name(model_stem: str, reasoning: Any, reasoning_budget: Any, grounding_prompt: bool) -> str:
+    rb = f"_rb{reasoning_budget}" if reasoning_budget is not None else ""
+    gp = "_gp" if grounding_prompt else ""
+    return f"hard_{EVAL_VERSION}_{model_stem}_rea-{reasoning}{rb}{gp}.json"
+
+
+def overwrite_blocked(path: Path, overwrite: bool) -> bool:
+    """True if the result file exists and --overwrite was not given."""
+    return path.exists() and not overwrite
 
 # --------------------------------------------------------------------------------------
 # Part 2, category D: long-context synthesis
@@ -2766,8 +2814,11 @@ TASKS: list[dict[str, Any]] = [
         "category": "coding",
         "kind": "chat",
         "messages": [{"role": "user", "content": CSV_PROMPT}],
-        "scorer": code_scorer(CSV_TESTS, banned=r"\bimport\s+csv\b|\bfrom\s+csv\b"),
-        "self_test": {"gold": [fence(CSV_GOLD)], "wrong": [fence(CSV_WRONG), fence("import csv\n\n" + CSV_GOLD)]},
+        "scorer": code_scorer(CSV_TESTS, banned_import="csv"),
+        "self_test": {
+            "gold": [fence(CSV_GOLD), fence("# does not use the csv module\n" + CSV_GOLD)],
+            "wrong": [fence(CSV_WRONG), fence("import csv\n\n" + CSV_GOLD), fence("import os, csv\n\n" + CSV_GOLD), fence('csv = __import__("csv")\n\n' + CSV_GOLD)],
+        },
     },
     {
         "id": "hc_semver_sort",
@@ -2861,7 +2912,7 @@ TASKS: list[dict[str, Any]] = [
         "tools": VENUE_TOOLS,
         "env_factory": venue_env,
         "scorer": score_ambiguous,
-        "self_test": {"gold": [AMBIGUOUS_GOLD], "wrong": [AMBIGUOUS_WRONG_BOOKS_FIRST, AMBIGUOUS_WRONG_NO_OPTIONS, AMBIGUOUS_WRONG_NO_QUESTION]},
+        "self_test": {"gold": [AMBIGUOUS_GOLD, AMBIGUOUS_GOLD_ABBREV], "wrong": [AMBIGUOUS_WRONG_BOOKS_FIRST, AMBIGUOUS_WRONG_NO_OPTIONS, AMBIGUOUS_WRONG_NO_QUESTION]},
     },
     {
         "id": "ht_tool_first",
@@ -2942,8 +2993,8 @@ TASKS += [
         "messages": [{"role": "user", "content": HG_PROMPT}],
         "scorer": score_hg_context,
         "self_test": {
-            "gold": ["port=6612; timeout_s=17", "`port=6612; timeout_s=17`", "Per section 1 and 2.\nport=6612; timeout_s=17"],
-            "wrong": ["port=6379; timeout_s=30", "port=6612; timeout_s=30", "The default port is 6612 and the timeout is 17 seconds.", "not found"],
+            "gold": ["port=6612; timeout_s=17", "`port=6612; timeout_s=17`", "Per section 1 and 2.\nport=6612; timeout_s=17", "port=6612; timeout_s=17\n(not port=6379; timeout_s=30)"],
+            "wrong": ["port=6379; timeout_s=30\nport=6612; timeout_s=17", "port=6379; timeout_s=30", "port=6612; timeout_s=30", "The default port is 6612 and the timeout is 17 seconds.", "not found"],
         },
     },
 ]
@@ -3202,15 +3253,54 @@ def self_test() -> int:
     if EVAL_VERSION != "v2":
         failures.append("EVAL_VERSION is not v2")
 
-    # Grounding prompt: prepended as a system message, original tasks untouched.
+    # Grounding prompt: system message only for tools and grounding tasks, originals untouched.
     checks += 1
     wrapped = with_grounding_prompt(TASKS)
-    if (
-        len(wrapped) != len(TASKS)
-        or any(w["messages"][0] != {"role": "system", "content": GROUNDING_SYSTEM_PROMPT} or w["messages"][1:] != t["messages"] for w, t in zip(wrapped, TASKS))
-        or any(t["messages"] and t["messages"][0].get("role") == "system" for t in TASKS)
-    ):
-        failures.append("with_grounding_prompt did not prepend the system prompt cleanly")
+    sysmsg = {"role": "system", "content": GROUNDING_SYSTEM_PROMPT}
+    ok_wrap = len(wrapped) == len(TASKS) and not any(t["messages"] and t["messages"][0].get("role") == "system" for t in TASKS)
+    for w, t in zip(wrapped, TASKS):
+        if t["category"] in GROUNDING_CATEGORIES:
+            ok_wrap = ok_wrap and w["messages"] == [sysmsg] + t["messages"]
+        else:
+            ok_wrap = ok_wrap and w["messages"] == t["messages"]
+    ok_wrap = ok_wrap and {w["category"] for w in wrapped if w["messages"][:1] == [sysmsg]} == set(GROUNDING_CATEGORIES)
+    if not ok_wrap:
+        failures.append("with_grounding_prompt scope is wrong")
+
+    # Output file naming and overwrite refusal.
+    checks += 1
+    n1 = default_out_name("m", "off", None, False)
+    n2 = default_out_name("m", "on", 512, True)
+    if n1 != "hard_v2_m_rea-off.json" or n2 != "hard_v2_m_rea-on_rb512_gp.json":
+        failures.append(f"default_out_name unexpected: {n1}, {n2}")
+    checks += 1
+    with tempfile.TemporaryDirectory() as td:
+        existing = Path(td) / "r.json"
+        existing.write_text("{}", encoding="utf-8")
+        if not overwrite_blocked(existing, False) or overwrite_blocked(existing, True) or overwrite_blocked(Path(td) / "new.json", False):
+            failures.append("overwrite_blocked behaves wrongly")
+
+    # AST import ban.
+    checks += 1
+    should_ban = [
+        "import csv", "import os, csv", "import csv as c", "from csv import reader", "from csv.x import y",
+        "x = __import__('csv')", "import importlib\nimportlib.import_module('csv')", "from importlib import import_module\nimport_module(name)",
+        "__import__(name)", "def f():\n    import csv\n",
+    ]
+    should_allow = ["# import csv\nx = 1", '"""import csv"""\ndef f():\n    pass', "import re\ns = 'csv import'", "def csv_parse():\n    return 1", "import os\n__import__('os')", "x = (", ]
+    bad_ban = [c for c in should_ban if not imports_module(c, "csv")]
+    bad_allow = [c for c in should_allow if imports_module(c, "csv")]
+    if bad_ban or bad_allow:
+        failures.append(f"imports_module wrong for {bad_ban + bad_allow}")
+
+    # th_policy_conflict gold recomputed from dates: due = borrow + 7, late days from the day after due.
+    checks += 1
+    def _fine(borrow: date, back: date, rate: int, cap: int) -> int:
+        return min(max((back - (borrow + timedelta(days=7))).days, 0) * rate, cap)
+    back = date(2025, 7, 11)
+    total = 2 * _fine(date(2025, 6, 20), back, 20, 250) + _fine(date(2025, 7, 1), back, 35, 500)
+    if total != TH_POLICY_GOLD["total_fine_thb"]:
+        failures.append(f"th_policy_conflict gold {TH_POLICY_GOLD['total_fine_thb']} != recomputed {total}")
 
     print(f"\nself-test: {checks} checks, {len(failures)} failed")
     for f in failures:
@@ -3230,7 +3320,8 @@ def build_hard_parser():
     parser.add_argument("--skip-long", action="store_true", help="Skip the long-context category (D).")
     parser.add_argument("--long-tokens", default="16000,28000", help="Approximate prompt sizes for long tasks (default: 16000,28000; 28000 needs --ctx >= 32768).")
     parser.add_argument("--max-tokens", type=int, default=4096, help="max_tokens per request (default: 4096).")
-    parser.add_argument("--grounding-prompt", action="store_true", help="Prepend a strict system prompt: answer only from tool results or provided documents, say 'not found' otherwise (default: off).")
+    parser.add_argument("--grounding-prompt", action="store_true", help="For the tools and grounding categories only, prepend a strict system prompt: answer only from tool results or provided documents, say 'not found' otherwise (default: off).")
+    parser.add_argument("--overwrite", action="store_true", help="Replace an existing result file (default: refuse).")
     parser.add_argument("--self-test", action="store_true", help="Check every scorer against gold and wrong answers, no model needed.")
     return parser
 
@@ -3331,9 +3422,11 @@ def main() -> int:
     model_stem = args.model_name or (gguf_path.stem if gguf_path else "external")
     out_path = args.out
     if out_path is None:
-        rb = f"_rb{args.reasoning_budget}" if args.reasoning_budget is not None else ""
-        out_path = DEFAULT_OUT_DIR / f"hard_{model_stem}_rea-{args.reasoning}{rb}.json"
+        out_path = DEFAULT_OUT_DIR / default_out_name(model_stem, args.reasoning, args.reasoning_budget, args.grounding_prompt)
     out_path = out_path.resolve()
+    if overwrite_blocked(out_path, args.overwrite):
+        print(f"ERROR: {out_path} already exists; pass --overwrite to replace it or --out to choose another file", file=sys.stderr)
+        return 2
     out_path.parent.mkdir(parents=True, exist_ok=True)
     log_path = out_path.with_suffix(".server.log")
     base_url = args.base_url.rstrip("/") if args.base_url else f"http://127.0.0.1:{args.port}"
@@ -3386,6 +3479,7 @@ def main() -> int:
                 "metadata": {
                     "eval_version": EVAL_VERSION,
                     "grounding_prompt": bool(args.grounding_prompt),
+                    "grounding_prompt_categories": list(GROUNDING_CATEGORIES) if args.grounding_prompt else [],
                     "timestamp": datetime.now(timezone.utc).isoformat(),
                     "model_path": str(gguf_path) if gguf_path else base_url,
                     "model_name": model_label,
