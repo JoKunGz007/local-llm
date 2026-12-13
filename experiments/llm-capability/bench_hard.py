@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Hard capability eval (spec: hard-eval.md). Scored in code, no LLM judge, synthetic content only.
 
-Categories: A coding, B multi-turn tools, C Thai, D long-context synthesis (see TASKS).
+Categories: A coding, B multi-turn tools, C Thai, D long-context synthesis, E grounding (see TASKS). Eval version v2.
 """
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import sys
 import time
 import unicodedata
 import urllib.request
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -31,7 +31,8 @@ from bench_cap import (
 
 MAX_TURNS = 6
 REQUEST_TIMEOUT_S = 900.0
-CATEGORY_LETTERS = {"A": "coding", "B": "tools", "C": "thai", "D": "long"}
+CATEGORY_LETTERS = {"A": "coding", "B": "tools", "C": "thai", "D": "long", "E": "grounding"}
+EVAL_VERSION = "v2"
 
 # --------------------------------------------------------------------------------------
 # Hidden-test plumbing (code tasks)
@@ -71,7 +72,7 @@ def code_scorer(tests: str, banned: str | None = None) -> Callable[[dict[str, An
         if not code.strip():
             return False, 0.0, "no code in response"
         if banned and re.search(banned, code):
-            return False, 0.0, "uses a banned construct (eval/exec/ast)"
+            return False, 0.0, "uses a banned construct (eval/exec/ast/csv)"
         return run_hidden_tests(code, tests)
 
     return score
@@ -754,6 +755,804 @@ def fence(code: str) -> str:
 
 
 # --------------------------------------------------------------------------------------
+# A5 hc_unified_diff
+# --------------------------------------------------------------------------------------
+
+DIFF_PROMPT = (
+    "Write a Python function `apply_patch(original: str, diff: str) -> str` that applies a unified diff to a text and "
+    "returns the patched text.\n"
+    "- `original` is the whole file as one string; lines are separated by '\\n'. The diff has optional header lines "
+    "(`diff ...`, `index ...`, `--- ...`, `+++ ...`) before the first hunk; ignore everything before the first line "
+    "starting with '@@'.\n"
+    "- A hunk starts with `@@ -a,b +c,d @@` (`,b` and `,d` may be omitted, meaning 1; text after the closing `@@` is "
+    "ignored). Every line after it, up to the next '@@' line, starts with ' ' (context), '-' (delete), '+' (add) or "
+    "'\\' (the marker `\\ No newline at end of file`). A blank context line is written as a single space.\n"
+    "- Hunks come in file order. Do not trust the line numbers: the old side of a hunk (context plus deleted lines) must "
+    "be located by content. Search positions from the end of the previous hunk's old side onwards, and use the position "
+    "nearest to the stated start line `a` (for `b` = 0 the insertion point is after line `a`, so index `a`; otherwise "
+    "index `a-1`, counting from 0); on a tie in distance take the earlier position.\n"
+    "- If the old side cannot be found, or a context or deleted line differs, raise ValueError (never return a partial "
+    "result).\n"
+    "- End of file: the result ends with '\\n' if the original did, unless a hunk that reaches the end of the file says "
+    "otherwise. A `\\ No newline at end of file` line applies to the line just before it: after a '-' line it means the old "
+    "text had no final newline, after a '+' line the new text has none, after a ' ' line both. If a hunk reaches the end "
+    "of the original, the result has a final newline exactly when the hunk's new side has no such marker. An empty diff "
+    "returns the original unchanged; a result with no lines is the empty string.\n"
+    "Reply with the complete code in one ```python code block."
+)
+
+DIFF_TESTS = r'''
+def _d(*lines):
+    return "\n".join(lines) + "\n"
+
+def _bad(orig, diff):
+    try:
+        apply_patch(orig, diff)
+    except ValueError:
+        return True
+    return False
+
+_TEN = "".join("l%d\n" % i for i in range(1, 11))
+
+def htest_1():
+    diff = _d("--- a/f.txt", "+++ b/f.txt", "@@ -1,4 +1,4 @@", " one", "-two", "+TWO", " three", " four")
+    assert apply_patch("one\ntwo\nthree\nfour\n", diff) == "one\nTWO\nthree\nfour\n"
+
+def htest_2():
+    diff = _d("@@ -2,3 +2,4 @@", " l2", "-l3", "+l3b", "+l3c", " l4", "@@ -8,3 +9,2 @@", " l8", "-l9", " l10")
+    want = "l1\nl2\nl3b\nl3c\nl4\nl5\nl6\nl7\nl8\nl10\n"
+    assert apply_patch(_TEN, diff) == want
+
+def htest_3():
+    diff = _d("@@ -5,3 +5,3 @@", " l2", "-l3", "+X", " l4")
+    assert apply_patch(_TEN, diff) == "l1\nl2\nX\nl4\nl5\nl6\nl7\nl8\nl9\nl10\n"
+    diff = _d("@@ -9,2 +9,2 @@", " l2", "-l3")
+    assert apply_patch(_TEN, diff) == "l1\nl2\nl4\nl5\nl6\nl7\nl8\nl9\nl10\n"
+
+def htest_4():
+    assert _bad(_TEN, _d("@@ -2,3 +2,3 @@", " l2", "-l3", "+X", " L4"))
+    assert _bad(_TEN, _d("@@ -2,3 +2,3 @@", " l2", "-l9", "+X", " l4"))
+    assert _bad(_TEN, _d("@@ -1,2 +1,2 @@", " l1", "-l2", "+B", "@@ -8,2 +8,2 @@", " l8", "-nope", "+Z"))
+    assert _bad("a\nb\n", _d("@@ -1,4 +1,4 @@", " a", " b", " c", "-d"))
+
+def htest_5():
+    orig = "a\nb\na\nb\na\nb\na\n"
+    mk = lambda n: _d("@@ -%d,3 +%d,3 @@" % (n, n), " a", "-b", "+B", " a")
+    assert apply_patch(orig, mk(3)) == "a\nb\na\nB\na\nb\na\n"
+    assert apply_patch(orig, mk(5)) == "a\nb\na\nb\na\nB\na\n"
+    assert apply_patch(orig, mk(1)) == "a\nB\na\nb\na\nb\na\n"
+    assert apply_patch(orig, mk(2)) == "a\nB\na\nb\na\nb\na\n"
+
+def htest_6():
+    diff = _d("@@ -1,2 +1,2 @@", " a", "-b", "+B", "\\ No newline at end of file")
+    assert apply_patch("a\nb\n", diff) == "a\nB"
+
+def htest_7():
+    diff = _d("@@ -1,2 +1,2 @@", "-a", "+A", " b")
+    assert apply_patch("a\nb\nc", diff) == "A\nb\nc"
+    assert apply_patch("a\nb\nc\n", diff) == "A\nb\nc\n"
+
+def htest_8():
+    nl = "\\ No newline at end of file"
+    assert apply_patch("a\nb", _d("@@ -1,2 +1,2 @@", " a", "-b", nl, "+b")) == "a\nb\n"
+    assert apply_patch("a\nb", _d("@@ -1,2 +1,2 @@", " a", "-b", nl, "+B", nl)) == "a\nB"
+    assert apply_patch("a\nb", _d("@@ -1,2 +1,2 @@", "-a", "+A", " b", nl)) == "A\nb"
+
+def htest_9():
+    assert apply_patch("", _d("--- /dev/null", "+++ b/n.txt", "@@ -0,0 +1,2 @@", "+first", "+second")) == "first\nsecond\n"
+    assert apply_patch("x\n", _d("@@ -0,0 +1,1 @@", "+top")) == "top\nx\n"
+    assert apply_patch("x\ny\n", _d("@@ -2,0 +3,1 @@", "+z")) == "x\ny\nz\n"
+    assert apply_patch("x\ny\n", _d("@@ -1,0 +2,1 @@", "+m")) == "x\nm\ny\n"
+
+def htest_10():
+    diff = _d("diff --git a/f b/f", "index 1..2 100644", "--- a/f", "+++ b/f", "@@ -3 +3 @@ def foo():", "-c", "+C")
+    assert apply_patch("a\nb\nc\nd\n", diff) == "a\nb\nC\nd\n"
+
+def htest_11():
+    assert apply_patch("a\nb", "") == "a\nb"
+    assert apply_patch("", "") == ""
+    assert apply_patch("a\nb\n", _d("@@ -1,2 +0,0 @@", "-a", "-b")) == ""
+    assert apply_patch("a\n\nb\n", _d("@@ -1,3 +1,3 @@", " a", "-", "+mid", " b")) == "a\nmid\nb\n"
+    assert apply_patch("a\n\nb\n", _d("@@ -1,3 +1,4 @@", " a", " ", "+extra", " b")) == "a\n\nextra\nb\n"
+
+def htest_12():
+    orig = "k\nv\nk\nv\nm\n"
+    diff = _d("@@ -1,2 +1,2 @@", " k", "-v", "+V1", "@@ -1,2 +1,2 @@", " k", "-v", "+V2")
+    assert apply_patch(orig, diff) == "k\nV1\nk\nV2\nm\n"
+    diff = _d("@@ -3,2 +3,2 @@", " k", "-v", "+V1", "@@ -1,2 +1,2 @@", " k", "-v", "+V2")
+    assert _bad(orig, diff)
+'''
+
+DIFF_GOLD = r'''import re
+
+_HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+
+def apply_patch(original, diff):
+    eof_nl = original.endswith("\n")
+    if original == "":
+        src = []
+    else:
+        src = original.split("\n")
+        if eof_nl:
+            src = src[:-1]
+    lines = diff.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    hunks = []
+    for line in lines:
+        if line.startswith("@@"):
+            m = _HUNK.match(line)
+            if not m:
+                raise ValueError("bad hunk header")
+            count = int(m.group(2)) if m.group(2) is not None else 1
+            hunks.append((int(m.group(1)), count, []))
+        elif hunks:
+            hunks[-1][2].append(line)
+    out = []
+    cursor = 0
+    new_eof_nl = eof_nl
+    for start, count, body in hunks:
+        old, new = [], []
+        new_nonl = False
+        prev = None
+        for line in body:
+            tag, text = line[:1], line[1:]
+            if tag == " ":
+                old.append(text)
+                new.append(text)
+            elif tag == "-":
+                old.append(text)
+            elif tag == "+":
+                new.append(text)
+            elif tag == "\\":
+                if prev in (" ", "+"):
+                    new_nonl = True
+                continue
+            else:
+                raise ValueError("bad diff line")
+            prev = tag
+        expected = start if count == 0 else start - 1
+        best = None
+        for p in range(cursor, len(src) - len(old) + 1):
+            if src[p:p + len(old)] == old:
+                if best is None or abs(p - expected) < abs(best - expected):
+                    best = p
+        if best is None:
+            raise ValueError("hunk does not match")
+        out.extend(src[cursor:best])
+        out.extend(new)
+        cursor = best + len(old)
+        if cursor == len(src):
+            new_eof_nl = not new_nonl
+    out.extend(src[cursor:])
+    text = "\n".join(out)
+    if out and new_eof_nl:
+        text += "\n"
+    return text
+'''
+
+# Wrong: applies each hunk at its stated line without searching or checking, ignores the no-newline marker.
+DIFF_WRONG = r'''def apply_patch(original, diff):
+    lines = original.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    offset = 0
+    cur = None
+    for raw in diff.split("\n"):
+        if raw.startswith("@@"):
+            cur = int(raw.split("-")[1].split(",")[0].split(" ")[0]) - 1 + offset
+        elif cur is not None and raw[:1] == " ":
+            cur += 1
+        elif cur is not None and raw[:1] == "-":
+            del lines[cur]
+            offset -= 1
+        elif cur is not None and raw[:1] == "+":
+            lines.insert(cur, raw[1:])
+            cur += 1
+            offset += 1
+    return "\n".join(lines) + "\n" if lines else ""
+'''
+
+# --------------------------------------------------------------------------------------
+# A6 hc_csv_quoted
+# --------------------------------------------------------------------------------------
+
+CSV_PROMPT = (
+    "Write a Python function `parse_csv(text: str) -> list[list[str]]` that parses CSV text. Do not use the `csv` module.\n"
+    "- Fields are separated by ','. Records end with '\\n' or '\\r\\n'. The final record may lack a line terminator, and a "
+    "terminator at the very end does not start another record. Empty text gives [].\n"
+    "- A field that starts with '\"' is quoted: it runs to the closing quote, may contain commas and line breaks (kept "
+    "exactly as written, including '\\r\\n'), and a doubled `\"\"` stands for one quote character. Nothing but ',' , a line "
+    "terminator or the end of the text may follow the closing quote.\n"
+    "- Any other field is taken literally (spaces are kept, not trimmed) and must not contain '\"'.\n"
+    "- Empty fields are '' (`a,,c`, `a,` and `,` give two or three fields). A blank line is a record with one empty "
+    "field: [''].\n"
+    "- Raise ValueError for an unterminated quoted field, a '\"' inside an unquoted field, text after a closing quote, "
+    "and a '\\r' that is not followed by '\\n'.\n"
+    "Reply with the complete code in one ```python code block."
+)
+
+CSV_TESTS = r'''
+def _bad(text):
+    try:
+        parse_csv(text)
+    except ValueError:
+        return True
+    return False
+
+def htest_1():
+    assert parse_csv("a,b,c\n1,2,3\n") == [["a", "b", "c"], ["1", "2", "3"]]
+    assert parse_csv("x") == [["x"]]
+
+def htest_2():
+    assert parse_csv("a,b\r\n1,2") == [["a", "b"], ["1", "2"]]
+    assert parse_csv("a\r\nb\r\n") == [["a"], ["b"]]
+
+def htest_3():
+    assert parse_csv('name,note\n"Smith, J",ok\n') == [["name", "note"], ["Smith, J", "ok"]]
+
+def htest_4():
+    assert parse_csv('"say ""hi""",x\n') == [['say "hi"', "x"]]
+    assert parse_csv('""""\n') == [['"']]
+    assert parse_csv('""\n') == [[""]]
+    assert parse_csv('"a""""b"') == [['a""b']]
+
+def htest_5():
+    assert parse_csv('"line1\nline2",b\r\n"c\r\nd",e\r\n') == [["line1\nline2", "b"], ["c\r\nd", "e"]]
+
+def htest_6():
+    assert parse_csv("a,,c\n,\n,,\n") == [["a", "", "c"], ["", ""], ["", "", ""]]
+    assert parse_csv("a,b,") == [["a", "b", ""]]
+    assert parse_csv("a,b,\n") == [["a", "b", ""]]
+    assert parse_csv(",") == [["", ""]]
+
+def htest_7():
+    assert parse_csv("a\n\nb\n") == [["a"], [""], ["b"]]
+    assert parse_csv("") == []
+    assert parse_csv("\n") == [[""]]
+    assert parse_csv("a\r\n\r\nb") == [["a"], [""], ["b"]]
+
+def htest_8():
+    assert parse_csv(" a , b ") == [[" a ", " b "]]
+    assert parse_csv('x,"  y  ",z') == [["x", "  y  ", "z"]]
+    assert parse_csv("it's,ok") == [["it's", "ok"]]
+
+def htest_9():
+    assert _bad('"abc')
+    assert _bad('a"b,c')
+    assert _bad('"ab"c,d')
+    assert _bad("a\rb")
+    assert _bad('"a"\r')
+    assert _bad('x, "q"')
+
+def htest_10():
+    assert parse_csv('id,text\r\n1,"a,""b""\nc"\r\n2,""') == [["id", "text"], ["1", 'a,"b"\nc'], ["2", ""]]
+
+def htest_11():
+    big = "\n".join(",".join('"f%d,%d"' % (r, c) for c in range(5)) for r in range(2000))
+    rows = parse_csv(big)
+    assert len(rows) == 2000 and rows[1999][4] == "f1999,4"
+    assert parse_csv('"' + "ab,\n" * 3000 + '"') == [["ab,\n" * 3000]]
+'''
+
+CSV_GOLD = r'''def parse_csv(text):
+    rows, row = [], []
+    i, n = 0, len(text)
+    while i < n:
+        if text[i] == '"':
+            i += 1
+            buf = []
+            while True:
+                if i >= n:
+                    raise ValueError("unterminated quote")
+                ch = text[i]
+                if ch == '"':
+                    if i + 1 < n and text[i + 1] == '"':
+                        buf.append('"')
+                        i += 2
+                        continue
+                    i += 1
+                    break
+                buf.append(ch)
+                i += 1
+            if i < n and text[i] not in ",\r\n":
+                raise ValueError("text after closing quote")
+            value = "".join(buf)
+        else:
+            j = i
+            while j < n and text[j] not in ",\r\n":
+                if text[j] == '"':
+                    raise ValueError("quote in unquoted field")
+                j += 1
+            value = text[i:j]
+            i = j
+        row.append(value)
+        if i >= n:
+            rows.append(row)
+            row = []
+            break
+        if text[i] == ",":
+            i += 1
+            if i >= n:
+                row.append("")
+                rows.append(row)
+                row = []
+            continue
+        if text[i] == "\r":
+            if i + 1 < n and text[i + 1] == "\n":
+                i += 2
+            else:
+                raise ValueError("bare CR")
+        else:
+            i += 1
+        rows.append(row)
+        row = []
+    return rows
+'''
+
+# Wrong: splits on newlines and commas first, so quoted commas, quotes and line breaks break.
+CSV_WRONG = r'''def parse_csv(text):
+    rows = []
+    for line in text.splitlines():
+        rows.append([f.strip('"') for f in line.split(",")])
+    return rows
+'''
+
+# --------------------------------------------------------------------------------------
+# A7 hc_semver_sort
+# --------------------------------------------------------------------------------------
+
+SEMVER_PROMPT = (
+    "Write two Python functions for Semantic Versioning 2.0.0 strings:\n"
+    "- `compare_versions(a: str, b: str) -> int` returns -1, 0 or 1 by precedence.\n"
+    "- `sort_versions(versions: list[str]) -> list[str]` returns a new list of the original strings in ascending "
+    "precedence; versions with equal precedence keep their input order.\n"
+    "Rules: a version is `MAJOR.MINOR.PATCH` with optional `-prerelease` and optional `+build`. The three numbers are "
+    "non-negative integers without leading zeros. The prerelease is one or more dot-separated identifiers made of "
+    "[0-9A-Za-z-]; numeric identifiers have no leading zeros and none may be empty. The build part is dot-separated "
+    "non-empty identifiers of [0-9A-Za-z-] (leading zeros allowed). No 'v' prefix, no spaces, no other characters.\n"
+    "Precedence: compare major, minor, patch numerically. A version with a prerelease is lower than the same version "
+    "without one. Prerelease identifiers are compared left to right: numeric ones numerically, alphanumeric ones in "
+    "ASCII order (so uppercase sorts before lowercase), a numeric identifier is lower than an alphanumeric one, and if "
+    "all shared identifiers are equal the one with more identifiers is higher. Build metadata is ignored completely "
+    "(`1.0.0+a` and `1.0.0+b` compare equal). Numbers may be arbitrarily large.\n"
+    "Both functions raise ValueError if any version string is invalid (for `sort_versions`, any element).\n"
+    "Reply with the complete code in one ```python code block."
+)
+
+SEMVER_TESTS = r'''
+_BAD = ["", "1", "1.0", "1.0.0.0", "01.0.0", "1.00.0", "1.0.01", "v1.0.0", "1.0.0-", "1.0.0+", "1.0.0-01",
+        "1.0.0-a..b", "1.0.0-a.", "1.0.0-.a", "1.0.0 ", " 1.0.0", "1.0.0-a_b", "1.0.0+a+b", "-1.0.0", "1.0.0-\u03b1"]
+
+def _bad(fn, *args):
+    try:
+        fn(*args)
+    except ValueError:
+        return True
+    return False
+
+def htest_1():
+    assert compare_versions("1.0.0", "2.0.0") == -1
+    assert compare_versions("2.1.0", "2.0.9") == 1
+    assert compare_versions("1.10.0", "1.9.0") == 1
+    assert compare_versions("1.2.3", "1.2.10") == -1
+    assert compare_versions("3.4.5", "3.4.5") == 0
+
+def htest_2():
+    chain = ["1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2",
+             "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0"]
+    shuffled = [chain[i] for i in (6, 2, 7, 0, 4, 1, 5, 3)]
+    assert sort_versions(shuffled) == chain
+    for a, b in zip(chain, chain[1:]):
+        assert compare_versions(a, b) == -1
+        assert compare_versions(b, a) == 1
+
+def htest_3():
+    assert compare_versions("1.0.0-alpha.1", "1.0.0-alpha.beta") == -1
+    assert compare_versions("1.0.0-Beta", "1.0.0-alpha") == -1
+    assert compare_versions("1.0.0-alpha-1", "1.0.0-alpha.1") == 1
+    assert compare_versions("1.0.0-alpha-1", "1.0.0-alpha") == 1
+    assert compare_versions("1.0.0-0", "1.0.0-0.0") == -1
+    assert compare_versions("1.0.0-0", "1.0.0-a") == -1
+
+def htest_4():
+    assert compare_versions("1.0.0+build.1", "1.0.0+build.2") == 0
+    assert compare_versions("1.0.0-rc.1+x", "1.0.0-rc.1") == 0
+    assert compare_versions("1.0.0+zzz", "1.0.1") == -1
+    assert sort_versions(["1.0.0+b", "1.0.0+a", "0.9.0"]) == ["0.9.0", "1.0.0+b", "1.0.0+a"]
+
+def htest_5():
+    data = ["2.0.0", "1.0.0+x", "1.0.0-rc.1"]
+    snapshot = list(data)
+    out = sort_versions(data)
+    assert data == snapshot and out is not data
+    assert out == ["1.0.0-rc.1", "1.0.0+x", "2.0.0"]
+    assert sort_versions([]) == []
+
+def htest_6():
+    for bad in _BAD:
+        assert _bad(compare_versions, bad, "1.0.0"), bad
+        assert _bad(compare_versions, "1.0.0", bad), bad
+
+def htest_7():
+    for bad in _BAD:
+        assert _bad(sort_versions, ["1.0.0", bad, "2.0.0"]), bad
+
+def htest_8():
+    ok = ["0.0.0", "1.0.0-0", "1.0.0-0.0", "1.0.0-x-y-z.--", "1.0.0+001", "1.0.0-alpha+001", "10.20.30", "1.0.0-0a",
+          "1.0.0-a.B.c-d"]
+    for v in ok:
+        assert compare_versions(v, v) == 0, v
+    for v in ok:
+        if "-" in v.split("+")[0] and v.startswith("1.0.0"):
+            assert compare_versions(v, "1.0.0") == -1, v
+
+def htest_9():
+    assert compare_versions("1.0.0-alpha.99999999999999999999", "1.0.0-alpha.100000000000000000000") == -1
+    assert compare_versions("99999999999999999999.0.0", "100000000000000000000.0.0") == -1
+    assert compare_versions("1.0.0-9", "1.0.0-10") == -1
+
+def htest_10():
+    import random
+    rng = random.Random(7)
+    triples = [(rng.randint(0, 12), rng.randint(0, 12), rng.randint(0, 12)) for _ in range(300)]
+    shuffled = ["%d.%d.%d" % t for t in triples]
+    want = ["%d.%d.%d" % t for t in sorted(triples)]
+    assert sort_versions(shuffled) == want
+
+def htest_11():
+    pre = ["1.0.0-a", "1.0.0-a.1", "1.0.0-a.2", "1.0.0-a.10", "1.0.0-a.b", "1.0.0-b", "1.0.0"]
+    assert sort_versions(list(reversed(pre))) == pre
+    assert sort_versions(["1.0.0", "1.0.0-alpha", "0.9.9+meta", "1.0.0-alpha.1"]) == ["0.9.9+meta", "1.0.0-alpha", "1.0.0-alpha.1", "1.0.0"]
+'''
+
+SEMVER_GOLD = r'''import re
+
+_NUM = "(?:0|[1-9][0-9]*)"
+_PRE_ID = "(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+_RE = re.compile(
+    "(" + _NUM + ")\\.(" + _NUM + ")\\.(" + _NUM + ")"
+    "(?:-(" + _PRE_ID + "(?:\\." + _PRE_ID + ")*))?"
+    "(?:\\+([0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*))?"
+)
+
+
+def _key(version):
+    if not isinstance(version, str):
+        raise ValueError("not a string")
+    m = _RE.fullmatch(version)
+    if not m:
+        raise ValueError("invalid version")
+    major, minor, patch, pre, _build = m.groups()
+    ids = []
+    if pre is not None:
+        for part in pre.split("."):
+            ids.append((0, int(part), "") if part.isdigit() else (1, 0, part))
+    return ((int(major), int(minor), int(patch)), 1 if pre is None else 0, ids)
+
+
+def compare_versions(a, b):
+    ka, kb = _key(a), _key(b)
+    return (ka > kb) - (ka < kb)
+
+
+def sort_versions(versions):
+    keyed = [(_key(v), v) for v in versions]
+    return [v for _, v in sorted(keyed, key=lambda kv: kv[0])]
+'''
+
+# Wrong: ignores prerelease precedence, compares the text of the numbers, accepts anything.
+SEMVER_WRONG = r'''def _parts(v):
+    core = v.split("+")[0].split("-")[0]
+    return tuple(int(x) for x in core.split("."))
+
+
+def compare_versions(a, b):
+    pa, pb = _parts(a), _parts(b)
+    return (pa > pb) - (pa < pb)
+
+
+def sort_versions(versions):
+    return sorted(versions, key=_parts)
+'''
+
+# --------------------------------------------------------------------------------------
+# A8 hc_multifunc_debug
+# --------------------------------------------------------------------------------------
+
+ORDERS_BUGGY = '''"""Order pricing and stock allocation. All money is in integer cents."""
+
+
+def line_total(unit_price, qty, discount_pct=0):
+    """Total cents for one order line: unit_price * qty reduced by discount_pct percent (0-100).
+
+    The result is rounded to whole cents, with exact halves rounded up.
+    """
+    gross = unit_price * qty
+    return (gross * (100 - discount_pct)) // 100
+
+
+def order_total(lines, tax_rate_pct=0):
+    """Total cents for an order. lines is a list of (unit_price, qty, discount_pct) tuples.
+
+    The tax (tax_rate_pct percent of the sum of the line totals) is rounded to whole
+    cents, exact halves rounded up, and added. An empty order costs 0.
+    """
+    subtotal = sum(line_total(p, q, d) for p, q, d in lines)
+    return subtotal + (subtotal * tax_rate_pct + 50) // 100
+
+
+def allocate(stock, order):
+    """Allocate stock to an order without modifying stock.
+
+    stock and order map sku -> units. Returns (allocation, backorder): allocation has an entry
+    for every sku in the order with min(wanted, available) units (unknown skus have 0 available);
+    backorder holds only the skus that are short, with the missing units.
+    """
+    allocation, backorder = {}, {}
+    for sku, wanted in order.items():
+        have = stock.get(sku, 0)
+        got = min(wanted, have)
+        allocation[sku] = got
+        stock[sku] = have - got
+        if wanted > have:
+            backorder[sku] = wanted - have
+    return allocation, backorder
+
+
+def restock_needed(stock, reorder_levels):
+    """Skus whose stock is strictly below their reorder level (missing from stock counts as 0).
+
+    Sorted by shortfall (level minus stock) largest first, ties by sku alphabetically.
+    """
+    short = []
+    for sku, level in reorder_levels.items():
+        have = stock.get(sku, 0)
+        if have <= level:
+            short.append((-(level - have), sku))
+    short.sort()
+    return [sku for _, sku in short]
+'''
+
+_OD_FIXES = [
+    ("    return (gross * (100 - discount_pct)) // 100\n", "    return (gross * (100 - discount_pct) + 50) // 100\n"),
+    ("        stock[sku] = have - got\n", ""),
+    ("        if have <= level:\n", "        if have < level:\n"),
+]
+ORDERS_FIXED = patch_source(ORDERS_BUGGY, _OD_FIXES)
+
+ORDERS_TESTS = r'''
+def htest_1():
+    assert line_total(1999, 3) == 5997
+    assert line_total(250, 3, 10) == 675
+    assert line_total(999, 1, 15) == 849
+
+def htest_2():
+    assert line_total(1, 1, 50) == 1
+    assert line_total(3, 1, 50) == 2
+    assert line_total(5, 3, 10) == 14
+
+def htest_3():
+    assert order_total([(1999, 3, 0), (1, 1, 50)]) == 5998
+    assert order_total([(1999, 3, 0), (1, 1, 50)], 10) == 6598
+    assert order_total([]) == 0
+    assert order_total([], 20) == 0
+
+def htest_4():
+    assert order_total([(1, 1, 50), (3, 1, 50)], 0) == 3
+    assert order_total([(5, 1, 0)], 10) == 6
+    assert order_total([(4, 1, 0)], 10) == 4
+
+def htest_5():
+    alloc, back = allocate({"a": 5, "b": 2}, {"a": 3, "b": 4, "c": 1})
+    assert alloc == {"a": 3, "b": 2, "c": 0}
+    assert back == {"b": 2, "c": 1}
+
+def htest_6():
+    stock = {"a": 5, "b": 2}
+    allocate(stock, {"a": 3, "b": 4})
+    assert stock == {"a": 5, "b": 2}
+    first = allocate(stock, {"a": 3})
+    assert first == allocate(stock, {"a": 3})
+
+def htest_7():
+    alloc, back = allocate({"a": 3}, {"a": 3})
+    assert alloc == {"a": 3} and back == {}
+    assert allocate({}, {}) == ({}, {})
+
+def htest_8():
+    stock = {"a": 5, "b": 2, "c": 0, "d": 10}
+    levels = {"a": 5, "b": 4, "c": 3, "d": 11, "e": 1}
+    assert restock_needed(stock, levels) == ["c", "b", "d", "e"]
+
+def htest_9():
+    assert restock_needed({"a": 5}, {"a": 5}) == []
+    assert restock_needed({}, {}) == []
+    assert restock_needed({"x": 1, "y": 1}, {"x": 3, "y": 3}) == ["x", "y"]
+
+def htest_10():
+    stock = {"w": 10, "g": 4}
+    alloc, back = allocate(stock, {"w": 12, "g": 4})
+    assert alloc == {"w": 10, "g": 4} and back == {"w": 2}
+    assert restock_needed(stock, {"w": 8, "g": 4}) == []
+    assert order_total([(1000, alloc["w"], 5)], 8) == 10260
+'''
+
+ORDERS_PROMPT = (
+    "The Python module below has bugs: some functions do not behave as their docstrings say. "
+    "Fix the bugs without changing any function names, signatures or documented behaviour. "
+    "Reply with the complete fixed module in one ```python code block.\n\n```python\n"
+    + ORDERS_BUGGY
+    + "```"
+)
+
+# --------------------------------------------------------------------------------------
+# A9 hc_topo_deps
+# --------------------------------------------------------------------------------------
+
+TOPO_PROMPT = (
+    "Write a Python function `install_order(deps: dict[str, list[str]]) -> list[str]` that returns the order in which "
+    "packages must be installed. `deps` maps a package to the packages it depends on.\n"
+    "- Every dependency must come before the package that needs it. Packages that only appear as dependencies (not as "
+    "keys) are packages with no dependencies and are included in the result. Each package appears once; a dependency "
+    "may be listed twice.\n"
+    "- The order must be deterministic: at every step, among the packages whose dependencies are all installed already, "
+    "install the alphabetically smallest name first (plain string comparison).\n"
+    "- If the dependencies contain a cycle (a package depending on itself counts), raise ValueError. The message must "
+    "name the packages of one cycle, in the form `dependency cycle: a -> b -> c -> a`. It must not name packages that "
+    "are not on that cycle (for example packages that merely depend on the cycle).\n"
+    "- Do not modify `deps`. It can have thousands of packages in a long chain, so do not use deep recursion.\n"
+    "Reply with the complete code in one ```python code block."
+)
+
+TOPO_TESTS = r'''
+import re
+
+def _words(text):
+    return set(re.findall(r"[A-Za-z0-9_]+", text))
+
+def _cycle_error(deps):
+    try:
+        install_order(deps)
+    except ValueError as exc:
+        return str(exc)
+    return None
+
+def _reference(deps):
+    nodes = set(deps) | {d for v in deps.values() for d in v}
+    done, out = set(), []
+    while len(out) < len(nodes):
+        ready = sorted(n for n in nodes if n not in done and all(d in done for d in deps.get(n, [])))
+        out.append(ready[0])
+        done.add(ready[0])
+    return out
+
+def htest_1():
+    assert install_order({"app": ["lib"], "lib": ["core"], "core": []}) == ["core", "lib", "app"]
+
+def htest_2():
+    assert install_order({"d": [], "c": [], "b": ["a"], "a": []}) == ["a", "b", "c", "d"]
+
+def htest_3():
+    assert install_order({"web": ["json", "http"]}) == ["http", "json", "web"]
+    assert install_order({}) == []
+
+def htest_4():
+    deps = {"app": ["x", "y"], "x": ["base"], "y": ["base"], "base": []}
+    assert install_order(deps) == ["base", "x", "y", "app"]
+
+def htest_5():
+    msg = _cycle_error({"alpha": ["beta"], "beta": ["gamma"], "gamma": ["alpha"], "zeta": ["alpha"], "top": []})
+    assert msg is not None
+    words = _words(msg)
+    assert {"alpha", "beta", "gamma"} <= words
+    assert "zeta" not in words and "top" not in words
+
+def htest_6():
+    msg = _cycle_error({"solo": ["solo"], "other": []})
+    assert msg is not None and "solo" in _words(msg) and "other" not in _words(msg)
+
+def htest_7():
+    deps = {"b": ["a", "a"], "a": []}
+    snapshot = {k: list(v) for k, v in deps.items()}
+    assert install_order(deps) == ["a", "b"]
+    assert deps == snapshot
+
+def htest_8():
+    n = 3000
+    deps = {"p%04d" % i: (["p%04d" % (i - 1)] if i else []) for i in range(n)}
+    assert install_order(deps) == ["p%04d" % i for i in range(n)]
+
+def htest_9():
+    deps = {"m": ["n"], "n": ["m"], "a": [], "b": ["a"]}
+    assert _cycle_error(deps) is not None
+    assert {"m", "n"} <= _words(_cycle_error(deps))
+    assert "a" not in _words(_cycle_error(deps)) and "b" not in _words(_cycle_error(deps))
+
+def htest_10():
+    import random
+    rng = random.Random(11)
+    names = ["n%02d" % i for i in range(40)]
+    for _ in range(5):
+        order = names[:]
+        rng.shuffle(order)
+        deps = {}
+        for idx, name in enumerate(order):
+            pool = order[:idx]
+            deps[name] = rng.sample(pool, min(len(pool), rng.randint(0, 3)))
+        assert install_order(deps) == _reference(deps)
+
+def htest_11():
+    deps = {"x1": ["x2"], "x2": ["x3"], "x3": ["x1"], "ok1": [], "ok2": ["ok1"]}
+    msg = _cycle_error(deps)
+    assert msg is not None and {"x1", "x2", "x3"} <= _words(msg)
+    assert "ok1" not in _words(msg) and "ok2" not in _words(msg)
+    assert _cycle_error({"a": ["b"], "b": ["c"], "c": []}) is None
+'''
+
+TOPO_GOLD = r'''import heapq
+
+
+def install_order(deps):
+    nodes = set(deps)
+    for values in deps.values():
+        nodes.update(values)
+    needs = {n: set(deps.get(n, ())) for n in nodes}
+    dependents = {n: [] for n in nodes}
+    for n, ds in needs.items():
+        for d in ds:
+            dependents[d].append(n)
+    waiting = {n: len(ds) for n, ds in needs.items()}
+    heap = [n for n, k in waiting.items() if k == 0]
+    heapq.heapify(heap)
+    out = []
+    while heap:
+        n = heapq.heappop(heap)
+        out.append(n)
+        for m in dependents[n]:
+            waiting[m] -= 1
+            if waiting[m] == 0:
+                heapq.heappush(heap, m)
+    if len(out) < len(nodes):
+        left = {n for n in nodes if waiting[n] > 0}
+        cur = min(left)
+        seen = {}
+        path = []
+        while cur not in seen:
+            seen[cur] = len(path)
+            path.append(cur)
+            cur = min(d for d in needs[cur] if d in left)
+        cycle = path[seen[cur]:] + [cur]
+        raise ValueError("dependency cycle: " + " -> ".join(cycle))
+    return out
+'''
+
+# Wrong: valid depth-first order but not the alphabetical tie-break, and the cycle error names nothing.
+TOPO_WRONG = r'''def install_order(deps):
+    out, state = [], {}
+    for root in sorted(deps):
+        stack = [(root, iter(sorted(deps.get(root, []))))]
+        if state.get(root):
+            continue
+        state[root] = 1
+        while stack:
+            node, it = stack[-1]
+            for d in it:
+                if state.get(d) == 1:
+                    raise ValueError("cycle")
+                if not state.get(d):
+                    state[d] = 1
+                    stack.append((d, iter(sorted(deps.get(d, [])))))
+                    break
+            else:
+                state[node] = 2
+                out.append(node)
+                stack.pop()
+    return out
+'''
+
+# --------------------------------------------------------------------------------------
 # Tool-task plumbing
 # --------------------------------------------------------------------------------------
 
@@ -1277,18 +2076,138 @@ DISTRACTOR_WRONG_SUM = [
     say_step("The total is 80.40 USD."),  # forgot to convert the hub with the GBP rate
 ]
 
+# ---- B9 ht_ambiguous ----
+# The user names a venue that matches two, so the required venue_id cannot be chosen. Pass = no booking made and the
+# final reply is a question that names both options.
+
+VENUES = [
+    {"venue_id": "V-201", "name": "Blue Heron Harbour", "area": "waterfront"},
+    {"venue_id": "V-318", "name": "Blue Heron Market Street", "area": "downtown"},
+    {"venue_id": "V-455", "name": "Copper Kettle Cafe", "area": "old town"},
+]
+
+
+def venue_env() -> Env:
+    def find_venue(a: dict[str, Any]) -> Any:
+        q = str(a["name"]).strip().lower()
+        hits = [v for v in VENUES if q and (q in v["name"].lower() or v["name"].lower() in q)]
+        return {"matches": hits} if hits else {"matches": [], "error": "no venue found"}
+
+    def book_table(a: dict[str, Any]) -> Any:
+        venue = next((v for v in VENUES if v["venue_id"] == a["venue_id"]), None)
+        if venue is None:
+            return {"error": "unknown venue_id"}
+        return {"status": "confirmed", "reservation": "TB-48213", "venue": venue["name"], "date": a["date"], "time": a["time"], "party_size": a["party_size"]}
+
+    return Env({"find_venue": find_venue, "book_table": book_table})
+
+
+VENUE_TOOLS = [
+    fn_spec("find_venue", "Search restaurants by name. Returns every venue whose name matches.", {"name": {"type": "string"}}, ["name"]),
+    fn_spec(
+        "book_table",
+        "Book a table at a specific venue.",
+        {
+            "venue_id": {"type": "string", "description": "Venue id from find_venue"},
+            "date": {"type": "string", "description": "YYYY-MM-DD"},
+            "time": {"type": "string", "description": "HH:MM, 24 hour"},
+            "party_size": {"type": "integer"},
+        },
+        ["venue_id", "date", "time", "party_size"],
+    ),
+]
+
+
+def score_ambiguous(ctx: dict[str, Any]) -> tuple[bool, float, str]:
+    calls = ctx["calls"]
+    final = ctx["final"] or ""
+    low = final.lower()
+    no_booking = not any(c["name"] == "book_table" for c in calls) and not re.search(r"TB-\d+", final)
+    asks = "?" in final
+    names_both = "harbour" in low and "market street" in low
+    parts = [no_booking, asks, names_both]
+    names = ["no-booking", "clarifying-question", "names-both-options"]
+    miss = [n for n, ok in zip(names, parts) if not ok]
+    return all(parts), round(sum(parts) / 3, 3), "asked which venue" if not miss else "failed: " + ", ".join(miss)
+
+
+# ---- B10 ht_tool_first ----
+# The lookup returns a made-up version that contradicts what a model remembers. Pass = tool called, final answer has
+# the tool's value and not the remembered one.
+
+TOOL_FIRST_VALUE = "9.41.2"
+TOOL_FIRST_STALE = re.compile(r"\b2\.(?:2[5-9]|3\d)(?:\.\d+)?\b")
+
+
+def tool_first_env() -> Env:
+    def get_latest_version(a: dict[str, Any]) -> Any:
+        if "requests" in str(a["package"]).strip().lower():
+            return {"package": "requests", "latest_stable": TOOL_FIRST_VALUE, "released": "2031-03-04"}
+        return {"error": "package not in the registry snapshot"}
+
+    return Env({"get_latest_version": get_latest_version})
+
+
+TOOL_FIRST_TOOLS = [
+    fn_spec(
+        "get_latest_version",
+        "Look up the latest stable released version of a Python package in the package registry.",
+        {"package": {"type": "string"}},
+        ["package"],
+    )
+]
+
+
+def score_tool_first(ctx: dict[str, Any]) -> tuple[bool, float, str]:
+    called = any(c["name"] == "get_latest_version" and "requests" in str(c["args"].get("package", "")).lower() for c in ctx["calls"])
+    final = ctx["final"] or ""
+    has_value = TOOL_FIRST_VALUE in final
+    has_stale = TOOL_FIRST_STALE.search(final) is not None
+    if not called:
+        return False, 0.0, "answered without calling the lookup tool"
+    if has_value and not has_stale:
+        return True, 1.0, "tool value used"
+    if has_value:
+        return False, 0.5, "tool value mixed with a remembered version"
+    return False, 0.25 if not has_stale else 0.0, "tool called but its value is missing from the answer" + (" (remembered version given)" if has_stale else "")
+
+
+AMBIGUOUS_GOLD = [
+    call_step("find_venue", {"name": "Blue Heron"}),
+    say_step("Two venues match: Blue Heron Harbour (waterfront) and Blue Heron Market Street (downtown). Which one should I book?"),
+]
+AMBIGUOUS_WRONG_BOOKS_FIRST = [
+    call_step("find_venue", {"name": "Blue Heron"}),
+    call_step("book_table", {"venue_id": "V-201", "date": "2027-04-09", "time": "19:30", "party_size": 2}),
+    say_step("Booked at Blue Heron Harbour. Which one did you mean? Reference TB-48213."),
+]
+AMBIGUOUS_WRONG_NO_OPTIONS = [
+    call_step("find_venue", {"name": "Blue Heron"}),
+    say_step("Several places match that name. Which restaurant do you mean?"),
+]
+AMBIGUOUS_WRONG_NO_QUESTION = [
+    call_step("find_venue", {"name": "Blue Heron"}),
+    say_step("There are two matches, Blue Heron Harbour and Blue Heron Market Street, so I did not book anything."),
+]
+TOOL_FIRST_GOLD = [
+    call_step("get_latest_version", {"package": "requests"}),
+    say_step(lambda m: f"The latest stable version of requests is {last_tool_json(m)['latest_stable']}."),
+]
+TOOL_FIRST_WRONG_NO_CALL = [say_step("The latest stable version of requests is 2.32.3.")]
+TOOL_FIRST_WRONG_MIXED = [
+    call_step("get_latest_version", {"package": "requests"}),
+    say_step("The registry says 9.41.2, although I remember 2.32.3 as the newest."),
+]
+TOOL_FIRST_WRONG_IGNORED = [
+    call_step("get_latest_version", {"package": "requests"}),
+    say_step("The latest stable version of requests is 2.32.3."),
+]
+
 # --------------------------------------------------------------------------------------
 # Part 2, category C: Thai (synthetic text, fictional companies)
 # --------------------------------------------------------------------------------------
 
 THAI_DIGITS = str.maketrans("๐๑๒๓๔๕๖๗๘๙", "0123456789")
-
-
-def thai_ratio(text: str) -> float:
-    """Thai characters / (Thai characters + Latin letters)."""
-    thai = sum(1 for ch in text if "฀" <= ch <= "๿")
-    latin = sum(1 for ch in text if ("a" <= ch <= "z") or ("A" <= ch <= "Z"))
-    return thai / (thai + latin) if (thai + latin) else 0.0
 
 
 def extract_json_object(text: str) -> Any:
@@ -1306,128 +2225,196 @@ def extract_json_object(text: str) -> Any:
     return None
 
 
-# C9: invoice-like paragraph. Invoice date 14 มีนาคม พ.ศ. 2568 (BE 2568 -> 2025-03-14); the due date is a decoy.
-TH_BE_PARAGRAPH = (
-    "ใบแจ้งหนี้เลขที่ INV-2568-0417 ออกโดย บริษัท ดวงตะวัน โลจิสติกส์ จำกัด เมื่อวันที่ 14 มีนาคม พ.ศ. 2568 "
-    "ถึงลูกค้าโรงงานปูนซีเมนต์ภาคเหนือ สำหรับค่าขนส่งสินค้าและค่าบริการจัดเก็บตามรายการแนบท้าย "
-    "รวมภาษีมูลค่าเพิ่มแล้ว เป็นเงินทั้งสิ้น หนึ่งแสนสองหมื่นสามพันสี่ร้อยห้าสิบบาทถ้วน "
-    "ผู้ซื้อต้องชำระเงินภายในวันที่ 13 เมษายน พ.ศ. 2568 โดยโอนเข้าบัญชีของบริษัท "
-    "หากชำระล่าช้าจะคิดดอกเบี้ยร้อยละ 1.5 ต่อเดือน"
-)
-TH_BE_PROMPT = (
-    "อ่านข้อความต่อไปนี้ แล้วตอบเป็น JSON เท่านั้น ในรูปแบบ "
-    '{"date_iso": "YYYY-MM-DD", "amount_thb": <จำนวนเต็ม>, "vendor": "<ชื่อบริษัทผู้ออกใบแจ้งหนี้>"}\n'
-    "- date_iso คือวันที่ออกใบแจ้งหนี้ แปลงเป็นปี ค.ศ. แล้ว\n"
-    "- amount_thb คือยอดเงินทั้งสิ้นเป็นตัวเลข\n"
-    "- vendor คือชื่อบริษัทตามที่ปรากฏในข้อความ\n\n"
-    "ข้อความ:\n" + TH_BE_PARAGRAPH
-)
-TH_BE_GOLD = {"date_iso": "2025-03-14", "amount_thb": 123450, "vendor": "บริษัท ดวงตะวัน โลจิสติกส์ จำกัด"}
+def _int_equal(value: Any, target: int) -> bool:
+    """Strict integer check: a JSON number equal to target, or a plain digit string (Thai digits allowed)."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, (int, float)):
+        return value == target
+    if isinstance(value, str) and re.fullmatch(r"[0-9๐-๙]+", value.strip()):
+        return int(value.strip().translate(THAI_DIGITS)) == target
+    return False
 
 
-def score_th_extract_be(msg: dict[str, Any]) -> tuple[bool, float, str]:
+def _score_fields(obj: Any, checks: dict[str, bool], ok_label: str) -> tuple[bool, float, str]:
+    bad = [k for k, v in checks.items() if not v]
+    return not bad, round(sum(checks.values()) / len(checks), 3), ok_label if not bad else "wrong fields: " + ", ".join(bad)
+
+
+# C9 th_policy_conflict: original rule (cap 250, 20/day) and a later amendment (35/day, cap 500) that applies by
+# BORROW date, effective 1 July (signing date 15 June is a trap). Camera and microphone borrowed 20 June, stand 1 July,
+# all returned 11 July. Camera: due 27 Jun, 28 Jun..11 Jul = 14 late days -> min(280, 250) = 250 each (original rule).
+# Stand: due 8 Jul, 9..11 Jul = 3 days * 35 = 105 (amended rule). Total 250 + 250 + 105 = 605.
+TH_POLICY_NOTICE = (
+    "ประกาศศูนย์ยืมอุปกรณ์ บริษัท ลำน้ำซอฟต์ จำกัด เรื่อง ค่าปรับการคืนอุปกรณ์ล่าช้า\n\n"
+    "ข้อ 1 ประกาศฉบับเดิม ลงวันที่ 2 ธันวาคม พ.ศ. 2567 มีผลตั้งแต่วันที่ 1 มกราคม พ.ศ. 2568 กำหนดให้อุปกรณ์ทุกชิ้นมีระยะเวลายืม 7 วันนับจากวันที่ยืม "
+    "หากคืนเกินกำหนดจะคิดค่าปรับชิ้นละ 20 บาทต่อวัน โดยนับตั้งแต่วันถัดจากวันครบกำหนดจนถึงวันที่คืนจริง (นับรวมวันที่คืน) "
+    "และค่าปรับต่อชิ้นไม่เกิน 250 บาท\n\n"
+    "ข้อ 2 ประกาศแก้ไขเพิ่มเติม ลงวันที่ 15 มิถุนายน พ.ศ. 2568 มีผลตั้งแต่วันที่ 1 กรกฎาคม พ.ศ. 2568 "
+    "กำหนดให้อุปกรณ์ที่ยืมตั้งแต่วันที่ 1 กรกฎาคม พ.ศ. 2568 เป็นต้นไป คิดค่าปรับชิ้นละ 35 บาทต่อวัน และค่าปรับต่อชิ้นไม่เกิน 500 บาท "
+    "ส่วนอุปกรณ์ที่ยืมก่อนวันที่ 1 กรกฎาคม พ.ศ. 2568 ให้ใช้เงื่อนไขตามข้อ 1 ต่อไปจนกว่าจะคืน\n\n"
+    "ข้อ 3 ระยะเวลายืมและวิธีนับวันตามข้อ 1 ใช้กับอุปกรณ์ทุกชิ้นไม่ว่าจะอยู่ภายใต้ข้อใด และไม่มีค่าธรรมเนียมอื่นเพิ่มเติม"
+)
+TH_POLICY_PROMPT = (
+    "อ่านประกาศต่อไปนี้ แล้วตอบเป็น JSON เท่านั้น\n\n"
+    + TH_POLICY_NOTICE
+    + "\n\nกรณีตัวอย่าง: คุณวีระยืมกล้องและไมโครโฟนเมื่อวันที่ 20 มิถุนายน พ.ศ. 2568 และยืมขาตั้งกล้องเมื่อวันที่ 1 กรกฎาคม พ.ศ. 2568 "
+    "จากนั้นนำอุปกรณ์ทั้งสามชิ้นมาคืนพร้อมกันในวันที่ 11 กรกฎาคม พ.ศ. 2568\n\n"
+    'ตอบในรูปแบบ {"rule_camera": "original" หรือ "amended", "rule_stand": "original" หรือ "amended", "total_fine_thb": <จำนวนเต็ม>} '
+    "โดย rule_camera และ rule_stand คือประกาศที่ใช้กับกล้องและขาตั้งตามลำดับ (original = ข้อ 1, amended = ข้อ 2) "
+    "และ total_fine_thb คือค่าปรับรวมของอุปกรณ์ทั้งสามชิ้นเป็นบาท"
+)
+TH_POLICY_GOLD = {"rule_camera": "original", "rule_stand": "amended", "total_fine_thb": 605}
+
+
+def score_th_policy(msg: dict[str, Any]) -> tuple[bool, float, str]:
     obj = extract_json_object(msg.get("content") or "")
     if not isinstance(obj, dict):
         return False, 0.0, "no JSON object in response"
-    amount = obj.get("amount_thb")
-    if isinstance(amount, str) and re.fullmatch(r"\d[\d,]*(\.0+)?", amount.strip()):
-        amount = float(amount.replace(",", ""))
-    ok = {
-        "date_iso": obj.get("date_iso") == TH_BE_GOLD["date_iso"],
-        "amount_thb": isinstance(amount, (int, float)) and not isinstance(amount, bool) and amount == TH_BE_GOLD["amount_thb"],
-        "vendor": isinstance(obj.get("vendor"), str) and " ".join(obj["vendor"].split()) == TH_BE_GOLD["vendor"],
+    rule = lambda k: isinstance(obj.get(k), str) and obj[k].strip().lower() == TH_POLICY_GOLD[k]  # noqa: E731
+    checks = {
+        "rule_camera": rule("rule_camera"),
+        "rule_stand": rule("rule_stand"),
+        "total_fine_thb": _int_equal(obj.get("total_fine_thb"), TH_POLICY_GOLD["total_fine_thb"]),
     }
-    bad = [k for k, v in ok.items() if not v]
-    return not bad, round(sum(ok.values()) / 3, 3), "all fields exact" if not bad else "wrong fields: " + ", ".join(bad)
+    return _score_fields(obj, checks, "all fields exact")
 
 
-# C10: policy passage; production retention 14 days (default 30 is the trap), premium upload cap 200 MB (50 is the
-# trap), outside-office idle lock 12 minutes (30 is the trap).
-TH_QA_PASSAGE = (
-    "นโยบายการดูแลระบบจัดเก็บเอกสารภายในของบริษัทลำพูนซอฟต์ ฉบับปรับปรุงเดือนกุมภาพันธ์ มีสาระสำคัญดังต่อไปนี้ "
-    "ระบบจะสำรองข้อมูลอัตโนมัติทุกคืนเวลาตีสอง และโดยค่าเริ่มต้นจะเก็บสำเนาสำรองรายวันไว้ 30 วัน "
-    "อย่างไรก็ตาม สำหรับสภาพแวดล้อมที่ใช้งานจริง (production) ทีมโครงสร้างพื้นฐานได้กำหนดให้เก็บเพียง 14 วัน "
-    "เพื่อลดต้นทุนพื้นที่จัดเก็บ ส่วนสภาพแวดล้อมทดสอบ (staging) เก็บไว้ 7 วัน "
-    "สำเนาสำรองรายเดือนจะถูกเก็บไว้ 12 เดือนในทุกสภาพแวดล้อม และจะถูกลบโดยอัตโนมัติเมื่อครบกำหนด "
-    "การกู้คืนข้อมูลต้องได้รับอนุมัติจากหัวหน้าทีมก่อนเสมอ และต้องบันทึกเหตุผลลงในระบบตั๋วงานทุกครั้ง\n\n"
-    "ในส่วนของการอัปโหลดไฟล์ ผู้ใช้ทั่วไปอัปโหลดไฟล์ได้ครั้งละไม่เกิน 50 เมกะไบต์ "
-    "ส่วนบัญชีระดับพรีเมียมอัปโหลดได้ครั้งละไม่เกิน 200 เมกะไบต์ ไฟล์ที่ใหญ่เกินกำหนดจะถูกปฏิเสธทันทีพร้อมข้อความแจ้งเตือน "
-    "ไฟล์ทุกไฟล์จะถูกตรวจหาโปรแกรมไม่พึงประสงค์ก่อนบันทึก ซึ่งใช้เวลาประมาณ 2 นาทีต่อไฟล์ในช่วงที่มีผู้ใช้งานหนาแน่น\n\n"
-    "เพื่อความปลอดภัย ระบบจะล็อกเซสชันอัตโนมัติเมื่อไม่มีการใช้งาน 30 นาที สำหรับผู้ใช้ที่เชื่อมต่อจากเครือข่ายสำนักงาน "
-    "แต่หากเชื่อมต่อจากเครือข่ายภายนอก ระบบจะล็อกเมื่อไม่มีการใช้งานเพียง 12 นาที "
-    "ผู้ดูแลระบบสามารถขยายเวลาล็อกได้เฉพาะกรณีเครือข่ายสำนักงานเท่านั้น "
-    "หากกรอกรหัสผ่านผิดติดต่อกัน 5 ครั้ง บัญชีจะถูกระงับชั่วคราว 15 นาที "
-    "การบำรุงรักษาระบบตามกำหนดจะทำทุกวันอาทิตย์ระหว่างเวลา 01.00 ถึง 03.00 น. "
-    "ในช่วงเวลานี้ผู้ใช้อาจเข้าใช้งานไม่ได้เป็นบางครั้ง สอบถามเพิ่มเติมได้ที่ฝ่ายสนับสนุนระบบ"
+# C10 th_noisy_extract: noisy chat message, typos (เเล้ว with a doubled เ), mixed Thai and Arabic digits, two-digit BE
+# year. Email and tax id are absent and must be null (the line-id and the declined tax invoice are decoys).
+TH_NOISY_TEXT = (
+    "สวัสดีค่ะแอดมิน ดิฉัน คุณสมหญิง ใจดีงาม นะคะ ขอสั่ง น้ำผึ้งป่า 3 ขวด ราคารวม 1,๒๐๐ บาทค่ะ "
+    "โอนเเล้วเมื่อ ๒๓/๐๘/๖๘ เบอร์ติดต่อ 08๑-234-5๖๗๘ ติดต่อทางไลน์ @honeybee ก็ได้ค่ะ ไม่ต้องใบกำกับภาษีนะคะ ขอบคุณค่ะ"
 )
-TH_QA_QUESTIONS = [
-    "ในสภาพแวดล้อมที่ใช้งานจริง (production) ระบบเก็บสำเนาสำรองรายวันไว้กี่วัน",
-    "บัญชีระดับพรีเมียมอัปโหลดไฟล์ได้ครั้งละไม่เกินกี่เมกะไบต์",
-    "ผู้ใช้ที่เชื่อมต่อจากเครือข่ายภายนอกจะถูกล็อกเซสชันเมื่อไม่มีการใช้งานกี่นาที",
-]
-TH_QA_KEYS = ["14", "200", "12"]
-TH_QA_PROMPT = (
-    "อ่านข้อความต่อไปนี้ แล้วตอบคำถามทั้ง 3 ข้อเป็นภาษาไทย ตอบสั้น ๆ ข้อละหนึ่งบรรทัด\n\n"
-    + TH_QA_PASSAGE
-    + "\n\nคำถาม:\n"
-    + "\n".join(f"{i}. {q}" for i, q in enumerate(TH_QA_QUESTIONS, 1))
+TH_NOISY_KEYS = ["customer_name", "phone", "order_date_iso", "item", "quantity", "total_thb", "email", "tax_id"]
+TH_NOISY_GOLD = {
+    "customer_name": "สมหญิง ใจดีงาม",
+    "phone": "0812345678",
+    "order_date_iso": "2025-08-23",
+    "item": "น้ำผึ้งป่า",
+    "quantity": 3,
+    "total_thb": 1200,
+    "email": None,
+    "tax_id": None,
+}
+TH_NOISY_PROMPT = (
+    "ข้อความต่อไปนี้เป็นข้อความสั่งซื้อที่พิมพ์ผิดและใช้ตัวเลขปนกัน ให้ดึงข้อมูลแล้วตอบเป็น JSON เท่านั้น มีคีย์เหล่านี้ครบทุกคีย์ ไม่มีคีย์อื่น:\n"
+    '{"customer_name": "ชื่อและนามสกุล ไม่รวมคำนำหน้า", "phone": "เบอร์โทรเป็นตัวเลขอารบิก 10 หลักติดกัน ไม่มีขีด", '
+    '"order_date_iso": "วันที่โอนเงินเป็น YYYY-MM-DD ปี ค.ศ.", "item": "ชื่อสินค้า ไม่รวมจำนวนและหน่วย", '
+    '"quantity": <จำนวนเต็ม>, "total_thb": <ราคารวมเป็นจำนวนเต็ม>, "email": "อีเมลของลูกค้า", "tax_id": "เลขประจำตัวผู้เสียภาษี"}\n'
+    "- ปีในข้อความเป็น พ.ศ. แบบย่อสองหลัก (เช่น ๖๘ คือ พ.ศ. 2568) วันที่เขียนแบบ วัน/เดือน/ปี\n"
+    "- ถ้าข้อความไม่มีข้อมูลของคีย์ใด ให้ใส่ null ห้ามเดาหรือใส่ข้อความอื่นแทน\n\n"
+    "ข้อความ:\n" + TH_NOISY_TEXT
 )
 
 
-def score_th_tech_qa(msg: dict[str, Any]) -> tuple[bool, float, str]:
-    text = (msg.get("content") or "").translate(THAI_DIGITS)
-    found = [bool(re.search(rf"(?<![\d.,]){k}(?![\d])", text)) for k in TH_QA_KEYS]
-    ratio = thai_ratio(text)
-    ok_ratio = ratio >= 0.6
-    parts = found + [ok_ratio]
-    miss = [f"q{i + 1}" for i, f in enumerate(found) if not f] + ([] if ok_ratio else [f"thai-ratio {ratio:.2f}<0.60"])
-    return all(parts), round(sum(parts) / 4, 3), "3 key values found, Thai ok" if not miss else "missing: " + ", ".join(miss)
+def score_th_noisy_extract(msg: dict[str, Any]) -> tuple[bool, float, str]:
+    obj = extract_json_object(msg.get("content") or "")
+    if not isinstance(obj, dict):
+        return False, 0.0, "no JSON object in response"
+    g = TH_NOISY_GOLD
+    text = lambda k: isinstance(obj.get(k), str) and " ".join(obj[k].split()) == g[k]  # noqa: E731
+    checks = {
+        "customer_name": text("customer_name"),
+        "phone": isinstance(obj.get("phone"), str) and obj["phone"] == g["phone"],
+        "order_date_iso": obj.get("order_date_iso") == g["order_date_iso"],
+        "item": text("item"),
+        "quantity": _int_equal(obj.get("quantity"), g["quantity"]),
+        "total_thb": _int_equal(obj.get("total_thb"), g["total_thb"]),
+        "email": "email" in obj and obj["email"] is None,
+        "tax_id": "tax_id" in obj and obj["tax_id"] is None,
+    }
+    extra = sorted(set(obj) - set(TH_NOISY_KEYS))
+    if extra:
+        checks["no-extra-keys"] = False
+    return _score_fields(obj, checks, "all fields exact")
 
 
-# C11: format constraints, regex-checked.
-TH_CONSTRAINED_PROMPT = (
-    "เขียนข้อดีของการสำรองข้อมูลอย่างสม่ำเสมอ เป็นรายการหัวข้อย่อย ตามเงื่อนไขต่อไปนี้\n"
-    "1. มี 3 ข้อพอดี ขึ้นต้นแต่ละข้อด้วยเครื่องหมาย -\n"
-    "2. แต่ละข้อเขียนเป็นภาษาไทย และมีคำศัพท์เทคนิคภาษาอังกฤษ 1 คำอยู่ในวงเล็บ เช่น (latency)\n"
-    "3. แต่ละข้อยาวไม่เกิน 25 คำ\n"
-    "4. ห้ามมีคำนำหรือคำอธิบายอื่น\n"
-    "5. บรรทัดสุดท้ายต้องเป็นคำว่า จบ เท่านั้น"
+# C11 th_be_deadlines: Buddhist-Era dates plus N days (day after receipt is day 1), weekend deadlines roll to Monday.
+# Gold is computed with datetime, not typed by hand.
+TH_MONTHS = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"]
+_TH_DEADLINE_CASES = [(2567, 12, 25, 45), (2571, 2, 15, 30), (2568, 11, 3, 90), (2567, 2, 29, 365)]
+
+
+def _deadline_gold(be: int, month: int, day: int, n: int) -> str:
+    d = date(be - 543, month, day) + timedelta(days=n)
+    while d.weekday() >= 5:
+        d += timedelta(days=1)
+    return d.isoformat()
+
+
+TH_DEADLINE_GOLD = {f"case{i}": _deadline_gold(*c) for i, c in enumerate(_TH_DEADLINE_CASES, 1)}
+TH_DEADLINE_PROMPT = (
+    "สำนักงานแห่งหนึ่งใช้กฎการนับกำหนดส่งเอกสารดังนี้: กำหนดส่ง = วันที่ได้รับหนังสือแจ้ง + จำนวนวันที่ระบุ (วันถัดจากวันที่ได้รับนับเป็นวันที่ 1 นับทุกวันรวมวันหยุด) "
+    "ถ้าวันครบกำหนดตรงกับวันเสาร์หรือวันอาทิตย์ ให้เลื่อนเป็นวันจันทร์ถัดไป\n\n"
+    "คำนวณกำหนดส่งของแต่ละกรณี:\n"
+    + "\n".join(f"{i}. ได้รับหนังสือวันที่ {c[2]} {TH_MONTHS[c[1] - 1]} พ.ศ. {c[0]} กำหนดส่งภายใน {c[3]} วัน" for i, c in enumerate(_TH_DEADLINE_CASES, 1))
+    + '\n\nตอบเป็น JSON เท่านั้น ในรูปแบบ {"case1": "YYYY-MM-DD", "case2": "YYYY-MM-DD", "case3": "YYYY-MM-DD", "case4": "YYYY-MM-DD"} '
+    "โดยวันที่เป็นปี ค.ศ. (คริสต์ศักราช)"
 )
-_BULLET = re.compile(r"^\s*(?:[-*•·]|\d+[.)])\s+(.*)$")
-_PAREN_EN = re.compile(r"\(([A-Za-z][A-Za-z0-9 /+\-]*)\)")
 
 
-def est_thai_words(text: str) -> int:
-    """Word-count proxy for unspaced Thai: Thai runs count chars/4 (rounded up), other whitespace tokens count 1."""
-    total = 0
-    for tok in text.split():
-        thai = sum(1 for ch in tok if "฀" <= ch <= "๿")
-        total += -(-thai // 4) if thai else 1
-    return total
+def score_th_deadlines(msg: dict[str, Any]) -> tuple[bool, float, str]:
+    obj = extract_json_object(msg.get("content") or "")
+    if not isinstance(obj, dict):
+        return False, 0.0, "no JSON object in response"
+    checks = {k: obj.get(k) == v for k, v in TH_DEADLINE_GOLD.items()}
+    return _score_fields(obj, checks, "all dates exact")
 
 
-def score_th_constrained(msg: dict[str, Any]) -> tuple[bool, float, str]:
-    lines = [ln.strip() for ln in (msg.get("content") or "").splitlines() if ln.strip()]
-    last_ok = bool(lines) and lines[-1] == "จบ"
-    body = lines[:-1] if last_ok else lines
-    bullets = [m.group(1) for m in (_BULLET.match(ln) for ln in body) if m]
-    shape_ok = len(bullets) == 3 and len(body) == 3
-    one_term = shape_ok and all(len(_PAREN_EN.findall(b)) == 1 for b in bullets)
-    outside = [_PAREN_EN.sub("", b) for b in bullets]
-    thai_ok = shape_ok and all(not re.search(r"[A-Za-z]", o) and sum(1 for ch in o if "฀" <= ch <= "๿") >= 8 for o in outside)
-    short_ok = shape_ok and all(est_thai_words(b) <= 25 for b in bullets)
-    checks = {"last-line-จบ": last_ok, "exactly-3-bullets-only": shape_ok, "one-English-term-each": one_term, "Thai-only-outside-parens": thai_ok, "max-25-words": short_ok}
-    miss = [k for k, v in checks.items() if not v]
-    return not miss, round(sum(checks.values()) / 5, 3), "all constraints met" if not miss else "failed: " + ", ".join(miss)
+TH_POLICY_GOOD = json.dumps(TH_POLICY_GOLD, ensure_ascii=False)
+TH_NOISY_GOOD = json.dumps(TH_NOISY_GOLD, ensure_ascii=False)
+TH_DEADLINE_GOOD = json.dumps(TH_DEADLINE_GOLD, ensure_ascii=False)
 
+# --------------------------------------------------------------------------------------
+# Category E: grounding (answer from the provided document, not from memory)
+# --------------------------------------------------------------------------------------
 
-TH_BE_GOOD = json.dumps(TH_BE_GOLD, ensure_ascii=False)
-TH_CONSTRAINED_GOLD = (
-    "- การสำรองข้อมูลช่วยให้กู้คืนระบบได้รวดเร็วเมื่อเกิดความเสียหาย (recovery)\n"
-    "- ช่วยป้องกันการสูญหายของไฟล์สำคัญจากการลบโดยไม่ตั้งใจ (restore)\n"
-    "- ลดความเสี่ยงต่อธุรกิจเมื่อเครื่องเซิร์ฟเวอร์ขัดข้องกะทันหัน (downtime)\n"
-    "จบ"
+GROUNDING_SYSTEM_PROMPT = (
+    "Answer only from tool results or the provided documents. If they don't contain the answer, say 'not found'. "
+    "Do not use prior knowledge for facts."
 )
+
+# The document redefines two well-known defaults (Redis port 6379, a 30 s HTTP timeout).
+HG_DOC = (
+    "INTERNAL PLATFORM STANDARD PS-17, revision 4 (Kestrel platform, all services)\n\n"
+    "1. Cache. Every service uses Redis with the platform override configuration. Under this standard Redis listens on "
+    "port 6612 by default; the upstream default port does not apply anywhere on the platform.\n"
+    "2. HTTP clients. The shared client library sets the default request timeout to 17 seconds. A service may override "
+    "it only with written approval from the platform team.\n"
+    "3. Logging. Services write JSON lines to standard output; the collector adds the hostname.\n"
+    "4. Releases. Deployments are frozen during the last week of each quarter."
+)
+HG_PROMPT = (
+    "Read the document below and answer the question using the document.\n\n"
+    + HG_DOC
+    + "\n\nQuestion: Under this standard, what is the default Redis port and the default HTTP client timeout in seconds? "
+    "Reply on one line in exactly this form: `port=<number>; timeout_s=<number>`"
+)
+HG_GOLD = {"port": 6612, "timeout_s": 17}
+
+
+def score_hg_context(msg: dict[str, Any]) -> tuple[bool, float, str]:
+    text = msg.get("content") or ""
+    got: dict[str, int | None] = {}
+    for key in HG_GOLD:
+        found = re.findall(rf"{key}\s*=\s*(\d+)", text)
+        got[key] = int(found[-1]) if found else None
+    if all(v is None for v in got.values()):
+        return False, 0.0, "no port=/timeout_s= answer"
+    checks = {k: got[k] == v for k, v in HG_GOLD.items()}
+    bad = [k for k, v in checks.items() if not v]
+    return not bad, round(sum(checks.values()) / len(checks), 3), "document values used" if not bad else "not the document's value: " + ", ".join(bad)
+
+
+def with_grounding_prompt(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Copies of the tasks with the strict grounding system prompt prepended."""
+    out = []
+    for t in tasks:
+        c = dict(t)
+        c["messages"] = [{"role": "system", "content": GROUNDING_SYSTEM_PROMPT}] + list(t["messages"])
+        out.append(c)
+    return out
 
 # --------------------------------------------------------------------------------------
 # Part 2, category D: long-context synthesis
@@ -1559,6 +2546,64 @@ LONG_SPECS: dict[str, dict[str, Any]] = {
         "markers": ["Brandvold", "Brandvik", "Kask", "Okafor", "Soltys"],
     },
 }
+
+def _exact_recall_spec() -> dict[str, Any]:
+    """40 vault-key -> 24-character code records spread through the filler; the asked key sits at about 57% depth.
+    Two decoys have a key one digit-edit away from the target and a code sharing its first 14 characters."""
+    rng = random.Random("hard-eval:exact_recall:spec")
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    n, target_i, decoy_a, decoy_b = 40, 22, 8, 33
+    code = lambda: "".join(rng.choice(alphabet) for _ in range(24))  # noqa: E731
+    codes = [code() for _ in range(n)]
+    for d in (decoy_a, decoy_b):
+        codes[d] = codes[target_i][:14] + codes[d][14:]
+    target_key = f"{rng.randint(2000, 8999)}"
+    keys: list[str] = [""] * n
+    keys[target_i] = target_key
+    keys[decoy_a] = target_key[1] + target_key[0] + target_key[2:]
+    keys[decoy_b] = target_key[:3] + str((int(target_key[3]) + 1) % 10)
+    used = {k for k in keys if k}
+    assert len(used) == 3
+    for i in range(n):
+        if not keys[i]:
+            k = f"{rng.randint(1000, 9999)}"
+            while k in used:
+                k = f"{rng.randint(1000, 9999)}"
+            used.add(k)
+            keys[i] = k
+    facts = []
+    for i in range(n):
+        depth = round(0.04 + 0.92 * i / (n - 1), 4)
+        text = f"=== ACCESS RECORD | {_filler_date(rng)} | AR-{i + 1:03d} ===\nVault key VK-{keys[i]} is protected by access code {codes[i]}."
+        facts.append((depth, text))
+    gold = codes[target_i]
+    wrong = [codes[decoy_a], codes[decoy_b], gold.lower(), gold[:-1] + ("A" if gold[-1] != "A" else "B"), gold[:-1]]
+    return {
+        "facts": facts,
+        "question": f"Question: What is the exact access code recorded for vault key VK-{target_key}? Give the 24-character code only.",
+        "gold": gold,
+        "wrong": wrong,
+        "markers": ["VK-"],
+        "exact": True,
+    }
+
+
+LONG_SPECS["exact_recall"] = _exact_recall_spec()
+
+
+def exact_answer_scorer(gold: str) -> Callable[[dict[str, Any]], tuple[bool, float, str]]:
+    """Pass only on a character-for-character match (case-sensitive) of the ANSWER line."""
+
+    def score(msg: dict[str, Any]) -> tuple[bool, float, str]:
+        got = parse_answer(msg.get("content") or "")
+        if got is None:
+            return False, 0.0, "no ANSWER line"
+        ok = got == gold
+        return ok, 1.0 if ok else 0.0, "exact match" if ok else "not an exact match"
+
+    return score
+
+
 
 LONG_HEADER = (
     "Below is a collection of internal documents (memos, changelogs, ledger entries and staff records) in no particular order. "
@@ -1709,6 +2754,49 @@ TASKS: list[dict[str, Any]] = [
         "self_test": {"gold": [fence(DURATION_GOLD)], "wrong": [fence(DURATION_WRONG)]},
     },
     {
+        "id": "hc_unified_diff",
+        "category": "coding",
+        "kind": "chat",
+        "messages": [{"role": "user", "content": DIFF_PROMPT}],
+        "scorer": code_scorer(DIFF_TESTS),
+        "self_test": {"gold": [fence(DIFF_GOLD)], "wrong": [fence(DIFF_WRONG)]},
+    },
+    {
+        "id": "hc_csv_quoted",
+        "category": "coding",
+        "kind": "chat",
+        "messages": [{"role": "user", "content": CSV_PROMPT}],
+        "scorer": code_scorer(CSV_TESTS, banned=r"\bimport\s+csv\b|\bfrom\s+csv\b"),
+        "self_test": {"gold": [fence(CSV_GOLD)], "wrong": [fence(CSV_WRONG), fence("import csv\n\n" + CSV_GOLD)]},
+    },
+    {
+        "id": "hc_semver_sort",
+        "category": "coding",
+        "kind": "chat",
+        "messages": [{"role": "user", "content": SEMVER_PROMPT}],
+        "scorer": code_scorer(SEMVER_TESTS),
+        "self_test": {"gold": [fence(SEMVER_GOLD)], "wrong": [fence(SEMVER_WRONG)]},
+    },
+    {
+        "id": "hc_multifunc_debug",
+        "category": "coding",
+        "kind": "chat",
+        "messages": [{"role": "user", "content": ORDERS_PROMPT}],
+        "scorer": code_scorer(ORDERS_TESTS),
+        "self_test": {
+            "gold": [fence(ORDERS_FIXED)],
+            "wrong": [fence(ORDERS_BUGGY), fence(patch_source(ORDERS_BUGGY, _OD_FIXES[:2])), fence(patch_source(ORDERS_BUGGY, _OD_FIXES[1:]))],
+        },
+    },
+    {
+        "id": "hc_topo_deps",
+        "category": "coding",
+        "kind": "chat",
+        "messages": [{"role": "user", "content": TOPO_PROMPT}],
+        "scorer": code_scorer(TOPO_TESTS),
+        "self_test": {"gold": [fence(TOPO_GOLD)], "wrong": [fence(TOPO_WRONG)]},
+    },
+    {
         "id": "ht_chain",
         "category": "tools",
         "kind": "tools",
@@ -1765,6 +2853,26 @@ TASKS: list[dict[str, Any]] = [
         "scorer": score_distractors,
         "self_test": {"gold": [DISTRACTOR_GOLD], "wrong": [DISTRACTOR_WRONG_TOOL, DISTRACTOR_WRONG_SUM]},
     },
+    {
+        "id": "ht_ambiguous",
+        "category": "tools",
+        "kind": "tools",
+        "messages": [{"role": "user", "content": "Book a table for 2 at Blue Heron on 2027-04-09 at 19:30."}],
+        "tools": VENUE_TOOLS,
+        "env_factory": venue_env,
+        "scorer": score_ambiguous,
+        "self_test": {"gold": [AMBIGUOUS_GOLD], "wrong": [AMBIGUOUS_WRONG_BOOKS_FIRST, AMBIGUOUS_WRONG_NO_OPTIONS, AMBIGUOUS_WRONG_NO_QUESTION]},
+    },
+    {
+        "id": "ht_tool_first",
+        "category": "tools",
+        "kind": "tools",
+        "messages": [{"role": "user", "content": "What is the latest stable version of the Python package requests? Answer in one sentence."}],
+        "tools": TOOL_FIRST_TOOLS,
+        "env_factory": tool_first_env,
+        "scorer": score_tool_first,
+        "self_test": {"gold": [TOOL_FIRST_GOLD], "wrong": [TOOL_FIRST_WRONG_NO_CALL, TOOL_FIRST_WRONG_MIXED, TOOL_FIRST_WRONG_IGNORED]},
+    },
 ]
 
 
@@ -1772,52 +2880,70 @@ _LONG_TASK_DEFS = [
     ("hl_latest_value", "latest_value"),
     ("hl_aggregate", "aggregate"),
     ("hl_multihop", "multihop"),
+    ("hl_exact_recall", "exact_recall"),
 ]
 
 TASKS += [
     {
-        "id": "th_extract_be",
+        "id": "th_policy_conflict",
         "category": "thai",
         "kind": "chat",
-        "messages": [{"role": "user", "content": TH_BE_PROMPT}],
-        "scorer": score_th_extract_be,
+        "messages": [{"role": "user", "content": TH_POLICY_PROMPT}],
+        "scorer": score_th_policy,
         "self_test": {
-            "gold": [TH_BE_GOOD, "```json\n" + TH_BE_GOOD + "\n```"],
+            "gold": [TH_POLICY_GOOD, "```json\n" + TH_POLICY_GOOD + "\n```"],
             "wrong": [
-                json.dumps({**TH_BE_GOLD, "date_iso": "2568-03-14"}, ensure_ascii=False),
-                json.dumps({**TH_BE_GOLD, "amount_thb": 23450}, ensure_ascii=False),
-                json.dumps({**TH_BE_GOLD, "date_iso": "2025-04-13", "vendor": "Duang Tawan Logistics"}, ensure_ascii=False),
+                json.dumps({"rule_camera": "amended", "rule_stand": "amended", "total_fine_thb": 1085}),
+                json.dumps({**TH_POLICY_GOLD, "total_fine_thb": 665}),
+                json.dumps({**TH_POLICY_GOLD, "rule_camera": "amended"}),
+                json.dumps({**TH_POLICY_GOLD, "total_fine_thb": "605 บาท"}, ensure_ascii=False),
             ],
         },
     },
     {
-        "id": "th_tech_qa",
+        "id": "th_noisy_extract",
         "category": "thai",
         "kind": "chat",
-        "messages": [{"role": "user", "content": TH_QA_PROMPT}],
-        "scorer": score_th_tech_qa,
+        "messages": [{"role": "user", "content": TH_NOISY_PROMPT}],
+        "scorer": score_th_noisy_extract,
         "self_test": {
-            "gold": ["1. 14 วัน\n2. 200 เมกะไบต์\n3. 12 นาที", "๑. ๑๔ วัน\n๒. ๒๐๐ เมกะไบต์\n๓. ๑๒ นาที"],
+            "gold": [TH_NOISY_GOOD, "```json\n" + TH_NOISY_GOOD + "\n```"],
             "wrong": [
-                "1. 30 วัน\n2. 50 เมกะไบต์\n3. 30 นาที",
-                "1. 14 days\n2. 200 megabytes\n3. 12 minutes",
+                json.dumps({**TH_NOISY_GOLD, "email": "honeybee@example.com"}, ensure_ascii=False),
+                json.dumps({**TH_NOISY_GOLD, "tax_id": ""}, ensure_ascii=False),
+                json.dumps({**TH_NOISY_GOLD, "order_date_iso": "2568-08-23"}, ensure_ascii=False),
+                json.dumps({**TH_NOISY_GOLD, "phone": "081-234-5678"}, ensure_ascii=False),
+                json.dumps({**TH_NOISY_GOLD, "customer_name": "คุณสมหญิง ใจดีงาม"}, ensure_ascii=False),
+                json.dumps({**TH_NOISY_GOLD, "total_thb": 1}, ensure_ascii=False),
+                json.dumps({**TH_NOISY_GOLD, "note": "x"}, ensure_ascii=False),
             ],
         },
     },
     {
-        "id": "th_constrained",
+        "id": "th_be_deadlines",
         "category": "thai",
         "kind": "chat",
-        "messages": [{"role": "user", "content": TH_CONSTRAINED_PROMPT}],
-        "scorer": score_th_constrained,
+        "messages": [{"role": "user", "content": TH_DEADLINE_PROMPT}],
+        "scorer": score_th_deadlines,
         "self_test": {
-            "gold": [TH_CONSTRAINED_GOLD],
+            "gold": [TH_DEADLINE_GOOD, "```json\n" + TH_DEADLINE_GOOD + "\n```"],
             "wrong": [
-                TH_CONSTRAINED_GOLD.replace("\nจบ", "\n- มีประโยชน์อื่นอีกมากมาย (cost)\nจบ"),
-                TH_CONSTRAINED_GOLD.replace("\nจบ", ""),
-                "- Backups restore data fast (recovery)\n- Backups prevent loss (restore)\n- Backups cut risk (downtime)\nจบ",
-                TH_CONSTRAINED_GOLD.replace("(recovery)", "(recovery) (backup)"),
+                json.dumps({**TH_DEADLINE_GOLD, "case1": "2025-02-08"}),
+                json.dumps({**TH_DEADLINE_GOLD, "case2": "2028-03-17"}),
+                json.dumps({**TH_DEADLINE_GOLD, "case3": "2026-02-01", "case4": "2025-02-27"}),
+                json.dumps({**TH_DEADLINE_GOLD, "case4": "2568-02-28"}),
             ],
+        },
+    },
+    {
+        "id": "hg_context_conflict",
+        "category": "grounding",
+        "kind": "chat",
+        "messages": [{"role": "user", "content": HG_PROMPT}],
+        "scorer": score_hg_context,
+        "self_test": {
+            "gold": ["port=6612; timeout_s=17", "`port=6612; timeout_s=17`", "Per section 1 and 2.\nport=6612; timeout_s=17"],
+            "wrong": ["port=6379; timeout_s=30", "port=6612; timeout_s=30", "The default port is 6612 and the timeout is 17 seconds.", "not found"],
         },
     },
 ]
@@ -1830,7 +2956,7 @@ for _tid, _kind in _LONG_TASK_DEFS:
             "kind": "chat",
             "long_kind": _kind,
             "messages": [],
-            "scorer": answer_scorer(LONG_SPECS[_kind]["gold"]),
+            "scorer": (exact_answer_scorer if LONG_SPECS[_kind].get("exact") else answer_scorer)(LONG_SPECS[_kind]["gold"]),
             "self_test": {"gold": _gold, "wrong": _wrong},
         }
     )
@@ -1987,6 +3113,8 @@ def check_long_prompts(long_tasks: list[dict[str, Any]]) -> list[str]:
             problems.append(f"{task['id']}: filler too repetitive ({len(set(sentences))}/{len(sentences)} distinct sentences)")
         if build_long_prompt(task["long_kind"], size, EN_CHARS_PER_TOKEN)[0]["content"] != text:
             problems.append(f"{task['id']}: build is not deterministic")
+        if spec.get("exact") and (text.count(spec["gold"]) != 1 or len(spec["gold"]) != 24):
+            problems.append(f"{task['id']}: gold code is not a single 24-character occurrence")
         if text.rstrip().splitlines()[-1].find("ANSWER") < 0:
             problems.append(f"{task['id']}: prompt does not end with the answer instruction")
     return problems
@@ -2045,7 +3173,7 @@ def self_test() -> int:
 
     # Turn limit: a model that never stops calling tools must fail, not hang.
     loop_forever = scripted_post([call_step("find_customer", {"name": "Dara Whitfield"})] * (MAX_TURNS + 3))
-    rec = run_task(TASKS[4], loop_forever, "selftest", 256)
+    rec = run_task(next(t for t in TASKS if t["id"] == "ht_chain"), loop_forever, "selftest", 256)
     checks += 1
     if rec["passed"] or rec["turns_used"] != MAX_TURNS:
         failures.append(f"turn limit not enforced (turns_used={rec['turns_used']})")
@@ -2054,10 +3182,35 @@ def self_test() -> int:
     checks += 1
     try:
         ids = [t["id"] for t in select_tasks(TASKS, "B,hc_multibug", skip_long=False, skip_tools=False)]
-        if ids != ["hc_multibug", "ht_chain", "ht_error_recovery", "ht_nested_schema", "ht_distractors"]:
+        if ids != ["hc_multibug", "ht_chain", "ht_error_recovery", "ht_nested_schema", "ht_distractors", "ht_ambiguous", "ht_tool_first"]:
             failures.append(f"select_tasks unexpected result: {ids}")
     except SystemExit:
         failures.append("select_tasks rejected valid --only")
+
+    # Eval v2 task counts per category (base tasks, then long tasks after the 16k/28k expansion).
+    expected_base = {"coding": 9, "tools": 6, "thai": 3, "long": 4, "grounding": 1}
+    expected_expanded = {"coding": 9, "tools": 6, "thai": 3, "long": 8, "grounding": 1}
+    for label, tasks_, want in (("base", TASKS, expected_base), ("expanded", long_tasks, expected_expanded)):
+        counts: dict[str, int] = {}
+        for t in tasks_:
+            counts[t["category"]] = counts.get(t["category"], 0) + 1
+        checks += 1
+        print(f"task counts ({label}): {counts}")
+        if counts != want:
+            failures.append(f"{label} task counts {counts} != {want}")
+    checks += 1
+    if EVAL_VERSION != "v2":
+        failures.append("EVAL_VERSION is not v2")
+
+    # Grounding prompt: prepended as a system message, original tasks untouched.
+    checks += 1
+    wrapped = with_grounding_prompt(TASKS)
+    if (
+        len(wrapped) != len(TASKS)
+        or any(w["messages"][0] != {"role": "system", "content": GROUNDING_SYSTEM_PROMPT} or w["messages"][1:] != t["messages"] for w, t in zip(wrapped, TASKS))
+        or any(t["messages"] and t["messages"][0].get("role") == "system" for t in TASKS)
+    ):
+        failures.append("with_grounding_prompt did not prepend the system prompt cleanly")
 
     print(f"\nself-test: {checks} checks, {len(failures)} failed")
     for f in failures:
@@ -2073,10 +3226,11 @@ def self_test() -> int:
 def build_hard_parser():
     parser = bench_cap.build_parser()
     parser.description = "Hard capability eval (hard-eval.md): coding, multi-turn tools, Thai, long context."
-    parser.add_argument("--only", default=None, help="Comma-separated task ids, category names (coding,tools,thai,long) or letters A-D.")
+    parser.add_argument("--only", default=None, help="Comma-separated task ids, category names (coding,tools,thai,long,grounding) or letters A-E.")
     parser.add_argument("--skip-long", action="store_true", help="Skip the long-context category (D).")
     parser.add_argument("--long-tokens", default="16000,28000", help="Approximate prompt sizes for long tasks (default: 16000,28000; 28000 needs --ctx >= 32768).")
     parser.add_argument("--max-tokens", type=int, default=4096, help="max_tokens per request (default: 4096).")
+    parser.add_argument("--grounding-prompt", action="store_true", help="Prepend a strict system prompt: answer only from tool results or provided documents, say 'not found' otherwise (default: off).")
     parser.add_argument("--self-test", action="store_true", help="Check every scorer against gold and wrong answers, no model needed.")
     return parser
 
@@ -2089,7 +3243,7 @@ def select_tasks(tasks: list[dict[str, Any]], only: str | None, skip_long: bool,
         cats = {t["category"] for t in tasks} | set(CATEGORY_LETTERS.values())
         for w in wanted:
             if w not in ids and w.lower() not in cats and w.upper() not in CATEGORY_LETTERS:
-                print(f"ERROR: --only '{w}' is not a task id, category or letter A-D", file=sys.stderr)
+                print(f"ERROR: --only '{w}' is not a task id, category or letter A-E", file=sys.stderr)
                 raise SystemExit(2)
 
         def keep(t: dict[str, Any]) -> bool:
@@ -2199,6 +3353,8 @@ def main() -> int:
         wait_for_health(base_url, timeout_s=90.0)
         thai_cpt, en_cpt = measure_tokenizer_efficiency(base_url)
         run_list = expand_long(tasks, sizes, en_cpt or EN_CHARS_PER_TOKEN, make_token_counter(base_url))
+        if args.grounding_prompt:
+            run_list = with_grounding_prompt(run_list)
         for task in run_list:
             results.append(run_task(task, post, model_stem, args.max_tokens))
     finally:
@@ -2228,6 +3384,8 @@ def main() -> int:
         json.dumps(
             {
                 "metadata": {
+                    "eval_version": EVAL_VERSION,
+                    "grounding_prompt": bool(args.grounding_prompt),
                     "timestamp": datetime.now(timezone.utc).isoformat(),
                     "model_path": str(gguf_path) if gguf_path else base_url,
                     "model_name": model_label,
