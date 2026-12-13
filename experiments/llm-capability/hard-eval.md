@@ -45,24 +45,39 @@ v1 (below, kept for history) saturated on Thai and tools. v2 scores are **not co
   broken by macro and coding partial scores; repeat only contested short tasks.
 - Self-test: `python bench_hard.py --self-test` (192 checks, no GPU).
 
-### v2 results (2026-12-13, reasoning off unless noted, partial: queue still running at sync)
-Downloads (~1.2 MB/s writes) ran in parallel. Qwen4 = UD-IQ2_XXS, `-ncmoe 28`, q4_0 KV, 32K, mmap + lazy n-gram table.
-Scores as first scored; the `ht_tool_absent` not-found pattern then missed "I was unable to retrieve…"
-(fixed, rescore pending), which moves Qwen4 short to 17/22.
+### v2 results (2026-12-13, all rescored with the fixed not-found pattern)
+Downloads (~1.2 MB/s writes) ran in parallel. Qwen4 = UD-IQ2_XXS, `-ncmoe 28`, q4_0 KV, 32K, mmap + lazy
+n-gram table, `draft-mtp` on short categories and off for long. Gemma: reasoning on, budget 512, q4_0 KV, 32K,
+`-np 1`. Qwen3.5: reasoning off, q8_0 KV, 32K. `max_tokens` 4096. Cell = passed (mean partial score).
 
-| Run | Coding | Tools | Thai | Grounding | Long | Wall | Mean tg |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| Qwen4 + `draft-mtp`, short | 6/9 (0.83) | 6/7 | 1/3 | 3/3 | – | 520 s | 22.7 |
-| Qwen4, long, MTP off | – | – | – | – | 8/8 | 842 s | 23.5 |
-| Qwen4 + MTP, `--grounding-prompt` | – | 6/7 | – | 3/3 | – | 118 s | 27.5 |
-| Qwen4 + `draft-dflash2` (sagittarius-a), short | same answers as MTP | | | | – | 645 s | 16.7 |
-| Swift-Qwen4 + MTP, short | 4/9 (0.72) | 7/7 | 1/3 | 3/3 | – | 545 s | 22.3 |
+| Model | Total | Macro | Coding | Tools | Thai | Grounding | Long | Wall | Mean tg |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Qwen4-35B-A3B** (short + long runs) | **25/30** | **0.80** | 6/9 (0.83) | 7/7 | 1/3 (0.64) | 3/3 | 8/8 | 520 + 842 s | 22.7 / 23.5 |
+| Gemma 4 12B, budget 512 | 21/30 | 0.71 | 4/9 (0.53) | 7/7 | 1/3 (0.64) | 3/3 | 6/8 | 1,362 s | 34.8 |
+| Qwen3.5-9B | 19/30 | 0.65 | 3/9 (0.56) | 4/7 | 1/3 (0.44) | 3/3 | 8/8 | 865 s | 40.6 |
+| Qwen3.5-4B | 13/30 | 0.46 | 2/9 (0.52) | 3/7 | 0/3 (0.36) | 3/3 | 5/8 | 427 s | 70.6 |
+| Swift-Qwen4 + MTP, short only | 15/22 | 0.69 | 4/9 (0.72) | 7/7 | 1/3 (0.72) | 3/3 | – | 545 s | 22.3 |
+| Qwen4 + `draft-dflash2` (sagittarius-a), short | 17/22 | 0.75 | same answers as MTP | | | | – | 645 s | 16.7 |
 
-- Both Qwen4 variants miss `th_policy_conflict` total and most `th_be_deadlines` cases: v2 Thai separates.
-- Grounding 3/3 even without the strict prompt; the prompt run lost `ht_error_recovery` (one run).
-- MTP mean decode fell from ~41 (v1) to 22.7: not explained yet (downloads in parallel, different task mix).
-- DFlash2 drafter and Swift (reasoning off) bring nothing over plain Qwen4 + MTP; Swift's claim is about
-  reasoning-on token counts, which was not tested.
+`--grounding-prompt` (tools + grounding only):
+
+| Model | Plain tools / grounding | With prompt | Lost with prompt |
+|---|---:|---:|---|
+| Qwen4 + MTP | 7/7, 3/3 | 6/7, 3/3 | `ht_error_recovery` |
+| Gemma 4 12B | 7/7, 3/3 | 6/7, 3/3 | `ht_error_recovery` |
+| Qwen3.5-9B | 4/7, 3/3 | **6/7**, 3/3 | `ht_ambiguous` (gains `ht_tool_first`, `ht_tool_absent`) |
+| Qwen3.5-4B | 3/7, 3/3 | **6/7**, 3/3 | `ht_ambiguous` (gains tool-first/absent, error recovery) |
+
+- **Ranking holds:** Qwen4 > Gemma 12B > Qwen3.5-9B > 4B, with the gaps now 4–12 points, not 3.
+- **Thai v2 separates nothing yet:** every model misses `th_policy_conflict` total and `th_be_deadlines`
+  (0–1/3). Hard for all, so it doesn't rank them; check the gold/prompt once more before blaming models.
+- **Grounding category is saturated** (3/3 everywhere, even without the prompt): document-in-prompt
+  conflicts are easy. The tool tasks are where small models fall back on memory, and the strict prompt
+  fixes that for Qwen3.5-9B/4B (tool-first and tool-absent pass with it), at the cost of `ht_ambiguous`.
+- **Truncation:** Gemma (`hc_unified_diff`, `hc_semver_sort`, `hl_multihop_28k`) and Qwen3.5-9B (4 coding
+  tasks) hit `max_tokens` 4096; part of their coding gap is length, not skill.
+- MTP mean decode fell from ~41 (v1) to 22.7 on short tasks: not explained yet (downloads in parallel,
+  different task mix). DFlash2 drafter and Swift (reasoning off) bring nothing over Qwen4 + MTP.
 
 Clean long-task tuning re-check (4 tasks at 16K incl. exact recall, no subagents, downloads running):
 
