@@ -105,7 +105,12 @@ dated memos / changelogs / staff records plus generated filler, sized by `--long
   long-prompt prefill decayed through the run (556 → 82 tok/s; the baseline run also decayed, 509 →
   150). The GPU was not the limit late in the run (64–68 °C, SM clock ~700–900 MHz, 6,977 MiB peak), so
   the CPU-side experts and mmap paging of the 21.8 GiB weights in 15.2 GB RAM are the likely cause, and
-  the MTP draft context adds memory pressure. Next: repeat the long tasks with heavy apps closed and
+  the MTP draft context adds memory pressure. Two things stream from NVMe here: `--lazy-mode on` reads rows of the
+  ~20B-parameter n-gram table (`per_layer_token_embd`, the 10.73 GiB second shard) from disk on demand,
+  and the CPU-side experts come from the mmapped trunk, paged in when RAM runs short (9.1 GB free
+  after the run). A 28K prefill looks up table rows for every prompt token, so it is the step most
+  exposed to disk and page-cache speed; llama.cpp also warns that CPU overrides with mmap are slower
+  than `--load-mode none`, which lazy mode does not allow. Next: repeat the long tasks with heavy apps closed and
   RAM logged, MTP on vs off back to back.
 
 ## Check before use
