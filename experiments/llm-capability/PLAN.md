@@ -151,6 +151,7 @@ Notes on misses (and earlier v1 12-task uncapped thinking run):
 ## Daily-driver recommendation (RTX 3070 Laptop 8 GB VRAM)
 Always enable Flash Attention (`-fa on`) and `q8_0` KV cache (`-ctk q8_0 -ctv q8_0`) — verified zero perplexity loss and keeps 9B/12B fits inside 8 GB VRAM.
 
+0. **Highest quality (eval v2 25/30, 2026-12-13): `Qwen4-35B-A3B-UD-IQ2_XXS`** (mmap + lazy n-gram table, `-ot per_layer_token_embd=CPU`, `q4_0` KV, `-np 1`). Short chat/coding/tools: `-ncmoe 28` + `--spec-type draft-mtp`; long documents: `-ncmoe 24`, MTP off (D-013). Needs most of the 16 GB RAM: close heavy apps; use Gemma 12B below when multitasking. Details: [hard-eval.md](hard-eval.md) § v2 results.
 1. **Primary quality & Thai daily driver (`<= 32K` single-slot): `gemma-4-12b-it-IQ4_XS.gguf`**
    - Flags: `-ngl 99 -fa on -ctk q8_0 -ctv q8_0 -np 1 -c 32768` (or `-c 16384` if keeping default `n_slots = 4`). Use `--reasoning off` for fast chat/coding/Thai at `~44 tok/s` (**17/18**); switch to `--reasoning on --reasoning-budget 512` for **18/18** accuracy / strict missing-arg tool refusal at `~40 tok/s`.
    - Trade-off: `562–1,060 tok/s` prompt eval (`-np 1`) and `3.11` Thai chars/tok.
@@ -170,8 +171,9 @@ Always enable Flash Attention (`-fa on`) and `q8_0` KV cache (`-ctk q8_0 -ctv q8
 - Lossless BF16 weight & KV-cache evaluation (`q12h`/`Q11B`/`Q12KV` + `AmaFloat` CUDA/Vulkan): tracked in [lossless-formats.md](lossless-formats.md).
 
 ## Later (backlog, owner OK per item)
-- **Eval v2 follow-ups:** recheck `th_policy_conflict` / `th_be_deadlines` gold and wording (all models fail them); make grounding harder (doc conflicts saturated at 3/3); raise `max_tokens` above 4096 for coding (Gemma and Qwen3.5-9B truncate) and rerun those two.
-- **MTP decode drop:** v2 short tasks gave 22.7 tok/s mean vs ~41 in v1 (same flags, downloads running in parallel). Re-measure with downloads stopped before trusting v2 speeds.
+- **Eval v2.1 fixes** (Gemini consult, gold verified against code): (a) `th_policy_conflict` score intermediate fields (late days and fine per item); (b) `th_be_deadlines` give each date's Thai weekday and allow working before a fenced JSON block (both Thai tasks say "JSON only", leaving reasoning-off models no scratchpad); (c) grounding docs: drop override cues, bury the value among numeric distractors, make abstention two-part (one fact present, port missing), add one calculation from a counterfactual rule; (d) grounding prompt that keeps clarifying questions and retries (text in [hard-eval.md](hard-eval.md) § v2 results); (e) `max_tokens` 8192 for coding, 2048 for 28K long.
+- **Next runs (ranked):** 1. rerun v2.1 coding + tools on Gemma 12B and Qwen3.5-9B; 2. Qwen4 reasoning on (budget 512) on coding + Thai; 3. Qwen4 vision (`--mmproj`, #18; watch VRAM); 4. Strata (lowest value: RAM paging is the limit).
+- **MTP decode drop** (22.7 vs ~41 tok/s, v1 → v2): Gemini suspects RAM/page-cache eviction (long MTP-off also fell 30.4 → 23.5). Check: downloads and apps stopped, `--only hc_multibug,hc_expr_eval` with MTP, read `gen_tok_s` and draft acceptance in the server log (~45 = contention; ~22 with high acceptance = paging; low acceptance = MTP inactive).
 - **Grounding (tool/document over training knowledge):** compare `--grounding-prompt` off vs on per model. If a strict prompt keeps a model grounded, consider a small local RAG/web-lookup setup (search tool + doc folder) for the daily driver; if not, try reasoning-on and quote-the-source answers first. Separate project; don't build before the numbers.
 - **Strata test** (#16/#17) and **Qwen4 vision** (`--mmproj`, #18) after downloads resume and verify.
 - **LLT power preset:** retest the long tasks on a performance preset while plugged in (owner's click).

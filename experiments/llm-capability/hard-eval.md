@@ -78,6 +78,13 @@ n-gram table, `draft-mtp` on short categories and off for long. Gemma: reasoning
   tasks) hit `max_tokens` 4096; part of their coding gap is length, not skill.
 - MTP mean decode fell from ~41 (v1) to 22.7 on short tasks: not explained yet (downloads in parallel,
   different task mix). DFlash2 drafter and Swift (reasoning off) bring nothing over Qwen4 + MTP.
+- **Gemini consult on these results** (`.tmp/agy_evalv2_results.md`, untracked; gold values checked against
+  `TH_*_GOLD`): both Thai tasks are fair, but "JSON only" leaves reasoning-off models no room to work, and
+  `th_be_deadlines` mostly tests mental weekday maths (answers scatter widely: Qwen4 policy total 250,
+  Gemma 490, 9B 105, Swift 110 vs 605). Fix list in PLAN § Later. Suggested grounding prompt for small models:
+  "Use tools or provided documents for external facts; never invent facts from memory. If no match exists,
+  say 'not found' without guessing. If multiple matches return, list them and ask which the user wants. If a
+  tool returns a format error fixable from the user's message, retry with corrected arguments."
 
 Clean long-task tuning re-check (4 tasks at 16K incl. exact recall, no subagents, downloads running):
 
