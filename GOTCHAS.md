@@ -135,7 +135,7 @@ is. If a GPU run ever disagrees with CPU, upgrade that one package first. The in
 ## Qwen4-35B-A3B long prompts are RAM-bound: raising `-ncmoe` makes it worse (2026-12-13)
 - **Symptom:** on 15.2 GB RAM, 16–28K prompts read 15–46 GB from NVMe per 6-task run and prefill decays over a long session; available RAM stays under ~0.4 GB.
 - **Cause:** the 11.06 GiB trunk is mmapped and the n-gram table streams lazily, so CPU-side experts page from disk. A higher `-ncmoe` puts more experts on the CPU (in RAM), and `--spec-type draft-mtp` adds memory pressure (2.6× the disk reads). `llama-server` also keeps up to 8 GiB of old prompt state by default (`--cache-ram 8192`); setting it to 0 did not offset `-ncmoe 30`.
-- **Fix / rule:** for long prompts use MTP off at `-ncmoe 28`; use `draft-mtp` only for short prompts. Evidence: [hard-eval.md](experiments/llm-capability/hard-eval.md).
+- **Fix / rule:** for long prompts use MTP off at `-ncmoe 24` (11 % faster than 28 on a clean system, D-013; lower than 24 gains nothing); use `draft-mtp` only for short prompts. Other RAM users (subagents, apps) skew these runs: benchmark with them closed. Evidence: [hard-eval.md](experiments/llm-capability/hard-eval.md).
 
 ## `bench_hard.py`: never index `TASKS` by position; hidden-test helpers use `_ht_` (2026-12-13)
 Inserting tasks silently broke a self-test check that used `TASKS[4]`; look tasks up by id. Hidden-test

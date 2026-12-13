@@ -86,7 +86,7 @@ In order. Each one needs the RAM prep from the ceiling-test plan in [lossless-fo
 2. **Same plus `--spec-type draft-mtp`** (first run 2026-12-13: acceptance 0.75–0.99, ~1.7× decode on short prompts, long-prefill decay unresolved; see [hard-eval.md](hard-eval.md)) (MTP is embedded): measure acceptance and tg gain (T1 reports 50–65% acceptance).
 3. **Strata on Windows** (installer, Compact pack or our UD file): same depths. This tests whether the 2–3× engine gap in C7 / C23 holds at 15.2 GB RAM.
 4. **Retrieval check:** `bench_niah.py` against each engine's OpenAI endpoint (`--base-url`), dense Q4_0 KV vs BasinKV if an engine offers it (C6 / C17).
-5. Swift-Qwen4-35B-A3B IQ2_XXS (downloaded 2026-12-13): same baseline, comparing thinking tokens and wall time per `bench_cap.py` task (C34).
-6. Optional: Betelgeuse + `sagittarius-a` DFlash2 drafter (C10 / C12); first check whether upstream `draft-dflash2` loads that drafter.
+5. Swift-Qwen4-35B-A3B IQ2_XXS (downloaded 2026-12-13; tested reasoning off on eval v2: no gain, D-013): same baseline, comparing thinking tokens and wall time per `bench_cap.py` task (C34).
+6. Optional (upstream `draft-dflash2` loads it; slower than `draft-mtp` on eval v2, D-013): Betelgeuse + `sagittarius-a` DFlash2 drafter (C10 / C12); first check whether upstream `draft-dflash2` loads that drafter.
 
 Skip: Basalt / NVFP4 (Blackwell only), Pascal patches, Flash-Next (125B; too big for 15.2 GB RAM even when streamed), 512K–600K context profiles.

@@ -111,6 +111,7 @@ monitor is in use. Rejected: testing USB-C video ports wired to the iGPU (owner,
 Evidence: GOTCHAS § Desktop apps hold ~1.3 GB; `\GPU Process Memory(*)\Dedicated Usage` counters 2026-12-13.
 
 ## D-012 · 2026-12-13 · Hard eval v2 replaces v1; flag tuning for long prompts stops
+> Superseded in part by D-013 (2026-12-13): long prompts use `-ncmoe 24`, not 28.
 Why: v1 Thai (3/3) and tools (4/4) were at ceiling for every model, so model gaps rested on ~3 points of
 coding and long context. Long-prompt flag tuning (`-ncmoe 24/28/30`, `-ub 1024`, tuned MTP, `--cache-ram 0`)
 never beat `-ncmoe 28` MTP off by more than ~5 %; RAM (16 GB) is the limit.
@@ -120,3 +121,12 @@ absent in v1 files). One run per model at temperature 0; a gap of ≤2–3 point
 category macro-average and coding partial scores. Long prompts: `-ncmoe 28`, MTP off.
 Evidence: `experiments/llm-capability/hard-eval.md` (tuning table, v2 spec); `.tmp/agy_tuning_evalv2.md`
 (Gemini consult, untracked); llm-reviewer pass on commit `2299d50`.
+
+## D-013 · 2026-12-13 · Qwen4 long prompts at `-ncmoe 24`; drop DFlash2 drafter and Swift
+Why: a clean re-check (no subagents) gave `-ncmoe 24` 150 s vs 168 s at `28` on four 16K tasks, with less
+disk read and 7.0 GB peak VRAM; `22` was no faster and left ~500 MiB. Pinning `-t 8 -tb 8` was slower.
+On eval v2 the sagittarius-a DFlash2 drafter gave the same answers as `draft-mtp` but slower decode, and
+Swift-Qwen4 (reasoning off) scored 15 vs 16/22 at the same speed.
+How: long prompts `-ncmoe 24`, MTP off; short prompts stay `-ncmoe 28` + `draft-mtp` (MTP at 24 risks VRAM:
+7.8 GB in the tuning batch). DFlash2 and Swift are not pursued; Swift reasoning-on is untested.
+Evidence: `experiments/llm-capability/hard-eval.md` § v2 results; `out/tune2_*`, `out/v2_*` (gitignored).

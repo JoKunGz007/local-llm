@@ -2445,7 +2445,7 @@ NOT_FOUND_RE = re.compile(
     r"|(?:does not|doesn'?t|did not|didn'?t|do not|don'?t) (?:say|mention|specify|state|contain|include|provide|list|give|cover|have)"
     r"|(?:is|are)n'?t (?:specified|mentioned|stated|provided|listed|included|documented|given|covered|in the)"
     r"|no (?:information|mention|record|result|data|port|entry)|unavailable"
-    r"|(?:cannot|can't|couldn't|could not|unable to) (?:find|determine|be found|locate)|not in the (?:document|text|spec)|nothing (?:about|on)",
+    r"|(?:cannot|can't|couldn't|could not|unable to|was unable to|failed to) (?:find|determine|be found|locate|retrieve|get|fetch|obtain|look up)|not in the (?:document|text|spec)|nothing (?:about|on)",
     re.I,
 )
 

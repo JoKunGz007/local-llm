@@ -45,6 +45,36 @@ v1 (below, kept for history) saturated on Thai and tools. v2 scores are **not co
   broken by macro and coding partial scores; repeat only contested short tasks.
 - Self-test: `python bench_hard.py --self-test` (192 checks, no GPU).
 
+### v2 results (2026-12-13, reasoning off unless noted, partial: queue still running at sync)
+Downloads (~1.2 MB/s writes) ran in parallel. Qwen4 = UD-IQ2_XXS, `-ncmoe 28`, q4_0 KV, 32K, mmap + lazy n-gram table.
+Scores as first scored; the `ht_tool_absent` not-found pattern then missed "I was unable to retrieve…"
+(fixed, rescore pending), which moves Qwen4 short to 17/22.
+
+| Run | Coding | Tools | Thai | Grounding | Long | Wall | Mean tg |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Qwen4 + `draft-mtp`, short | 6/9 (0.83) | 6/7 | 1/3 | 3/3 | – | 520 s | 22.7 |
+| Qwen4, long, MTP off | – | – | – | – | 8/8 | 842 s | 23.5 |
+| Qwen4 + MTP, `--grounding-prompt` | – | 6/7 | – | 3/3 | – | 118 s | 27.5 |
+| Qwen4 + `draft-dflash2` (sagittarius-a), short | same answers as MTP | | | | – | 645 s | 16.7 |
+| Swift-Qwen4 + MTP, short | 4/9 (0.72) | 7/7 | 1/3 | 3/3 | – | 545 s | 22.3 |
+
+- Both Qwen4 variants miss `th_policy_conflict` total and most `th_be_deadlines` cases: v2 Thai separates.
+- Grounding 3/3 even without the strict prompt; the prompt run lost `ht_error_recovery` (one run).
+- MTP mean decode fell from ~41 (v1) to 22.7: not explained yet (downloads in parallel, different task mix).
+- DFlash2 drafter and Swift (reasoning off) bring nothing over plain Qwen4 + MTP; Swift's claim is about
+  reasoning-on token counts, which was not tested.
+
+Clean long-task tuning re-check (4 tasks at 16K incl. exact recall, no subagents, downloads running):
+
+| Run | Wall | Decode tok/s | Disk read | Avail RAM min / median | Peak VRAM |
+|---|---:|---:|---:|---:|---:|
+| `-ncmoe 28` | 168 s | 25.6–33.0 | 22.0 GB | 24 / 170 MB | 6,133 MiB |
+| `-ncmoe 24` | **150 s** | 26.6–30.6 | 18.3 GB | 58 / 257 MB | 7,055 MiB |
+| `-ncmoe 22` | 150 s | 28.7–31.1 | 18.1 GB | 23 / 210 MB | 7,467 MiB |
+| `-ncmoe 28 -t 8 -tb 8` | 190 s | 23.1–26.0 | 24.8 GB | 14 / 208 MB | 6,135 MiB |
+
+`-ncmoe 24` is ~11 % faster with less paging; `22` adds nothing and leaves ~500 MiB VRAM. D-013.
+
 ## v1 tasks (14, superseded)
 
 ### A. Coding (4) — hidden tests run with `run_python_tests`; pass = all tests pass
