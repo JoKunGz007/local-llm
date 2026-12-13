@@ -74,7 +74,21 @@ Follow-up inside [llm-capability](PLAN.md) testing whether lossless BF16 weight 
 
   JSON: `out/qwen4-iq2xxs_probe_ncmoe{40,30,22}.json`. `ncmoe 22` leaves ~550 MiB, too little for long-context KV; next is a depth sweep (`4K/16K/32K`) at `ncmoe 24–28` to find the best fit, then `--spec-type draft-mtp`. `pp512` stddev is large (cold mmap pages on the first run).
 
+- **Depth sweep (same flags, 2026-12-13, run back to back in the order 28 → 26 → 24):** `tg128` / `pp2048` tok/s by depth.
+
+  | `-ncmoe` | tg @0 | tg @4K | tg @16K | tg @32K | pp2048 @32K | Peak VRAM |
+  |---:|---:|---:|---:|---:|---:|---:|
+  | 28 | **36.9** | **35.2** | **30.8** | **27.1** | 766 | 6,717 MiB |
+  | 26 | 30.4 | 29.9 | 28.3 | 26.1 | 743 | 7,171 MiB |
+  | 24 | 32.0 | 31.5 | 29.9 | 25.5 | 743 | 7,621 MiB |
+
+  JSON: `out/qwen4-iq2xxs_sweep_ncmoe{28,26,24}.json`. Not monotonic in `-ncmoe` (more experts on GPU should be faster, and the depth-0 probe got 40.8 at 22), so run order / heat probably matters: the laptop GPU was at 72 °C right after. Until an interleaved repeat says otherwise, **`ncmoe 28`** is the working choice: fastest here and ~1.4 GB VRAM headroom at 32K. At 32K it decodes slower than Gemma 4 12B IQ4_XS (33.5–38.4) and Qwen3.5-9B (43.1), so Qwen4 has to win on quality (hard eval, [hard-eval.md](hard-eval.md)).
+
 ## Pending Downloads & Next Benchmarks
 - **Verified & benchmarked:** `#7` `gemma-4-E2B-it-Q4_K_M.gguf` (`2.89 GiB`); `NVIDIA-Nemotron-3.5-Bolt-E4B-UD-Q4_K_XL.gguf` & `gemma-4-E4B-it-Q4_K_M.gguf` (2026-12-13, above).
-- **Downloaded, verified (SHA-256), not yet benchmarked (2026-12-13):**
-  - `Qwen4-35B-A3B-UD-IQ2_XXS` (`11.06 GiB` + `10.73 GiB`, two parts) — MoE + NVMe-streamed engram ceiling test (`--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU -ncmoe ... -ctk q4_0 -ctv q4_0`, closing heavy desktop apps first and running `tools/llm-gpu-mode.ps1 on`; pre-flighted `bin/llama-cpp/llama-server.exe` `b13099` and confirmed `-lm/--load-mode`, `-lzm/--lazy-mode`, `-ot/--override-tensor`, and `-ncmoe/--n-cpu-moe` are all supported). Community setups, engine options (Strata / PolyStrata / Betelgeuse run on Windows) and a test queue: [community-leads.md](community-leads.md).
+- **Benchmarked 2026-12-13:** `Qwen4-35B-A3B-UD-IQ2_XXS` (`11.06 GiB` + `10.73 GiB`) — probe and depth sweep above, hard eval in [hard-eval.md](hard-eval.md). Flags: `--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU -ncmoe 28 -ctk q4_0 -ctv q4_0`, after `tools/llm-gpu-mode.ps1 on` and closing heavy apps.
+- **Downloaded, verified (SHA-256) in `fetchbox`, not yet benchmarked (2026-12-13):**
+  - `Swift-Qwen4-35B-A3B-IQ2_XXS` (`models/gguf/Swift-Qwen4-35B-A3B-IQ2_XXS/`; part 2 is a hardlink to the identical Unsloth n-gram shard).
+  - `sagittarius-a` DFlash2 drafter `models/gguf/drafters/Qwen4-35B-A3B-DFlash2-MXFP4.gguf` (`211 MiB`).
+  - Strata `0.2.30` installer + `strata-q4-lite-0.1.79` CUDA 12 engine (`bin/strata/`, not installed).
+- Test queue and engine options: [community-leads.md](community-leads.md).

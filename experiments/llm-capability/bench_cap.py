@@ -778,7 +778,60 @@ def post_chat(base_url: str, payload: dict[str, Any], timeout_s: float = 180.0) 
         raise RuntimeError(f"HTTP {exc.code}: {body[:300]}") from exc
 
 
-def parse_args() -> argparse.Namespace:
+def build_server_cmd(args: argparse.Namespace, gguf_path: Path) -> list[str]:
+    """Build the llama-server command line from the shared CLI flags."""
+    cmd = [
+        str(args.server),
+        "-m",
+        str(gguf_path),
+        "-ngl",
+        str(args.ngl),
+        "-fa",
+        "on",
+        "-c",
+        str(args.ctx),
+        "-ctk",
+        args.ctk,
+        "-ctv",
+        args.ctv,
+        "--host",
+        "127.0.0.1",
+        "--port",
+        str(args.port),
+        "--reasoning-format",
+        "deepseek",
+        "--reasoning",
+        args.reasoning,
+    ]
+    load_mode = args.load_mode if args.load_mode is not None else ("none" if args.ngl >= 99 else "auto")
+    cmd.extend(["-lm", load_mode])
+    if args.reasoning_budget is not None:
+        cmd.extend(["--reasoning-budget", str(args.reasoning_budget)])
+    if args.np is not None:
+        cmd.extend(["-np", str(args.np)])
+    if args.batch is not None:
+        cmd.extend(["-b", str(args.batch), "-ub", str(args.batch)])
+    if args.device:
+        cmd.extend(["-dev", args.device])
+    if args.extra_args:
+        cmd.extend(shlex.split(args.extra_args, posix=False))
+    return cmd
+
+
+def start_server(args: argparse.Namespace, gguf_path: Path, log_path: Path) -> tuple[subprocess.Popen[str], Any]:
+    """Spawn llama-server with its output going to log_path; returns (process, open log file)."""
+    cmd = build_server_cmd(args, gguf_path)
+    log_file = log_path.open("w", encoding="utf-8", errors="replace")
+    proc = subprocess.Popen(
+        cmd,
+        stdout=log_file,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    return proc, log_file
+
+
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Run Phase 2 capability suite against local llama-server.exe or --base-url."
     )
@@ -815,7 +868,11 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="Output JSON path (default: experiments/llm-capability/out/cap_<model_stem>_rea-<reasoning>.json).",
     )
-    return parser.parse_args()
+    return parser
+
+
+def parse_args() -> argparse.Namespace:
+    return build_parser().parse_args()
 
 
 def main() -> int:
@@ -858,48 +915,7 @@ def main() -> int:
     try:
         if not external:
             assert gguf_path is not None
-            cmd = [
-                str(args.server),
-                "-m",
-                str(gguf_path),
-                "-ngl",
-                str(args.ngl),
-                "-fa",
-                "on",
-                "-c",
-                str(args.ctx),
-                "-ctk",
-                args.ctk,
-                "-ctv",
-                args.ctv,
-                "--host",
-                "127.0.0.1",
-                "--port",
-                str(args.port),
-                "--reasoning-format",
-                "deepseek",
-                "--reasoning",
-                args.reasoning,
-            ]
-            load_mode = args.load_mode if args.load_mode is not None else ("none" if args.ngl >= 99 else "auto")
-            cmd.extend(["-lm", load_mode])
-            if args.reasoning_budget is not None:
-                cmd.extend(["--reasoning-budget", str(args.reasoning_budget)])
-            if args.np is not None:
-                cmd.extend(["-np", str(args.np)])
-            if args.batch is not None:
-                cmd.extend(["-b", str(args.batch), "-ub", str(args.batch)])
-            if args.device:
-                cmd.extend(["-dev", args.device])
-            if args.extra_args:
-                cmd.extend(shlex.split(args.extra_args, posix=False))
-            log_file = log_path.open("w", encoding="utf-8", errors="replace")
-            proc = subprocess.Popen(
-                cmd,
-                stdout=log_file,
-                stderr=subprocess.STDOUT,
-                text=True,
-            )
+            proc, log_file = start_server(args, gguf_path, log_path)
         wait_for_health(base_url, timeout_s=90.0)
         thai_cpt, en_cpt = measure_tokenizer_efficiency(base_url)
         for task in TASKS:

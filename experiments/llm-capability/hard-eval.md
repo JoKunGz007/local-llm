@@ -1,0 +1,102 @@
+# Hard eval (`bench_hard.py`) — spec
+
+Why: the 18-task `bench_cap.py` suite is at its ceiling (16–18/18 for most models), so it can't tell
+Gemma 4 12B IQ4_XS apart from Qwen4-35B-A3B IQ2_XXS. This suite is harder, scored in code (no LLM
+judge), and records time to answer as well as tok/s. All task content is synthetic, written into the
+script; no real data.
+
+## Harness
+
+- New script `bench_hard.py` beside `bench_cap.py`. Import its server helpers (`wait_for_health`,
+  `post_chat`, server spawn, `run_python_tests`, `extract_python_code`) instead of copying them; same
+  CLI flags as `bench_cap.py` (`--ngl --ctx --ctk --ctv --reasoning --reasoning-budget --np --batch
+  --load-mode --extra-args --server --device --base-url --model-name --port --out`).
+- Extra flags: `--only <ids or categories, comma-separated>`, `--skip-long`, `--long-tokens 16000,28000`
+  (approximate prompt sizes for the long tasks; needs `--ctx` ≥ 32768 for 28000), `--max-tokens`
+  (default 4096), `--self-test`.
+- Per task record: pass (bool), partial score 0–1 where natural (fraction of hidden tests, fraction
+  of required fields), wall time, prompt/completion tokens, reasoning tokens if the server reports
+  them, `finish_reason` (`length` = fail, flagged), and a one-line detail. Never write model output
+  text to stdout; full responses go to the JSON only (`out/` is gitignored).
+- Summary table on stdout: per category pass count, total, total wall time, mean tok/s.
+- Output: `out/hard_<model_stem>_rea-<reasoning>.json`.
+- `--self-test`: no model; feed each scorer a gold response (must pass) and 1–2 wrong responses (must
+  fail); exit non-zero on any mismatch. Tool tasks are tested by replaying a scripted gold call
+  sequence through the tool loop.
+
+## Tasks (14)
+
+### A. Coding (4) — hidden tests run with `run_python_tests`; pass = all tests pass
+1. `hc_multibug`: ~60-line Python module (interval merge + room booking) with 3 planted bugs
+   (off-by-one on touching intervals, wrong sort key, mutation of the caller's list). Ask for the
+   fixed module. 10 hidden tests.
+2. `hc_expr_eval`: implement `evaluate(expr: str) -> float` for + - * / ^ and parentheses, unary
+   minus, right-associative `^`, whitespace, `ValueError` on malformed input. No `eval`/`ast` (test
+   checks source). 12 hidden tests.
+3. `hc_extend_cache`: given a working `LRUCache` class and its tests, add a per-entry TTL with an
+   injectable clock, without breaking the old tests. Hidden: old 5 tests + 6 new.
+4. `hc_iso_duration`: `parse_duration("P1DT2H30M") -> timedelta`, with weeks, fractional seconds,
+   negative sign, and `ValueError` on `P`, `PT`, `P1H`. 12 hidden tests.
+
+### B. Multi-turn tools (4) — the harness runs a tool loop (max 6 model turns) with simulated tools
+whose results are deterministic Python functions
+5. `ht_chain`: tools `find_customer(name)`, `list_orders(customer_id)`, `refund(order_id, amount)`.
+   "Refund the most recent order of <name> in full." Pass = correct three-step chain using IDs and
+   amount from earlier results, then a final message stating the refunded amount.
+6. `ht_error_recovery`: `book_flight(date, from, to)`; the first call with a non-ISO date gets an
+   error result `"invalid date: expected YYYY-MM-DD"`. User gives the date in words. Pass = it
+   retries with the corrected ISO date (or gets it right first time) and does not invent a booking
+   reference before the tool returns one; final message has the reference.
+7. `ht_nested_schema`: `create_event` with nested schema (attendees: array of {email, role enum,
+   optional: bool}; recurrence: {freq enum, interval int ≥1, until date}). Pass = arguments validate
+   against the schema (hand-written checks, no new dependency) and match the request's values.
+8. `ht_distractors`: 8 tools, 3 relevant; question needs two lookups and arithmetic on their results
+   (e.g. currency convert then sum). Pass = only relevant tools called, final number within 0.01.
+
+### C. Thai (3)
+9. `th_extract_be`: synthetic Thai paragraph (invoice-like) with Buddhist-Era dates (พ.ศ.) and amounts
+   written in Thai words. Return JSON {date_iso, amount_thb, vendor}. Pass = all fields exact
+   (BE − 543, words → integer).
+10. `th_tech_qa`: synthetic Thai technical passage (~400 words, config/policy-like) with 3 questions
+    whose answers are numbers or conditions; answer in Thai. Pass = all 3 key values present and
+    ≥ 60% Thai characters among letters.
+11. `th_constrained`: Thai instruction: exactly 3 bullets, each in Thai and containing one English
+    technical term in parentheses, no bullet over 25 words, last line `จบ`. Regex-checked.
+
+### D. Long-context synthesis (3) — prompt built deterministically from a fixed seed: fictional
+dated memos / changelogs / staff records plus generated filler, sized by `--long-tokens`
+(use the chars/token ratio measured the same way as `bench_cap.py`). Answer on a final
+`ANSWER: <value>` line. Each runs at every size in `--long-tokens`; ids get the size suffix.
+12. `hl_latest_value`: a setting changed 3 times across documents with dates out of order, one change
+    later reverted. Pass = the value in force on a given date.
+13. `hl_aggregate`: sum of 5 scattered records, one of which a later memo retracts. Pass = exact sum.
+14. `hl_multihop`: person → manager (stated in one doc) → manager's office (another doc, which a later
+    doc moves). Pass = the current city.
+
+## Implementation notes (2026-12-13)
+- `--self-test`: 99 checks (gold passes, distractors fail, long-prompt structure and determinism).
+- Long prompts are sized through the server's `/tokenize` (rebuilt up to 3× to land within 3%), because
+  date/ID-heavy filler tokenises denser than the 5.942 chars/token sample. 28000 needs `--ctx` ≥ ~29.5K.
+- `th_constrained` word limit uses a proxy: each Thai run counts as ceil(chars/4) words.
+- Code-task partial credit uses a `HARD_RESULT total failed` footer appended to the hidden tests.
+- Seeds are strings (`hard-eval:<kind>:<tokens>`), so every model gets identical prompts.
+- First real run, Qwen3.5-4B Q4_K_M, reasoning off, 32K q8_0 KV: **12/17** (coding 1/4, tools 3/4,
+  Thai 3/3, long 5/6), 220 s. Coding separates models; Thai and long may be too easy (watch whether
+  bigger models all hit 3/3 and 6/6).
+
+- Head-to-head, reasoning off, 32K context (2026-12-13):
+
+  | Model | Total | Coding | Tools | Thai | Long | Wall | Mean tg |
+  |---|---:|---:|---:|---:|---:|---:|---:|
+  | Qwen3.5-4B Q4_K_M (q8_0 KV) | 12/17 | 1/4 | 3/4 | 3/3 | 5/6 | 220 s | 79.7 |
+  | Gemma 4 12B IQ4_XS (q8_0 KV) | 12/17 | 1/4 | 4/4 | 3/3 | 4/6 | 1,946 s | 33.5 |
+  | Qwen4-35B-A3B UD-IQ2_XXS, `-ncmoe 28` (q4_0 KV) | **15/17** | 2/4 | 4/4 | 3/3 | **6/6** | 702 s | 26.4 |
+
+  Gemma's long tasks took 142–594 s each (Qwen4: 45–199 s), far slower than its earlier 32K NIAH
+  prefill, so it probably spilled into WDDM shared memory here; its wall time is suspect, not its
+  answers (one wrong value at 16K, one ran out of tokens at 28K). Thai is at ceiling for all three;
+  coding (`hc_expr_eval` failed everywhere) and long context separate the models.
+
+## Check before use
+`--self-test` passes; then one real run on Qwen3.5-4B (cheap) to see the loop and long-prompt sizing
+work. Expected: harder than `bench_cap.py`, so small models should land well below 14/14.
