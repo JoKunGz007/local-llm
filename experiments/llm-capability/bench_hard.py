@@ -34,7 +34,14 @@ from bench_cap import (
 MAX_TURNS = 6
 REQUEST_TIMEOUT_S = 900.0
 CATEGORY_LETTERS = {"A": "coding", "B": "tools", "C": "thai", "D": "long", "E": "grounding"}
-EVAL_VERSION = "v2"
+EVAL_VERSION = "v2.1"
+# v2.1 per-category max_tokens (an explicit --max-tokens overrides all of them).
+MAX_TOKENS_DEFAULT = 4096
+MAX_TOKENS_BY_CATEGORY = {"coding": 8192, "long": 2048}
+
+
+def max_tokens_for(category: str, override: int | None = None) -> int:
+    return override if override is not None else MAX_TOKENS_BY_CATEGORY.get(category, MAX_TOKENS_DEFAULT)
 
 # --------------------------------------------------------------------------------------
 # Hidden-test plumbing (code tasks)
@@ -2287,25 +2294,50 @@ TH_POLICY_NOTICE = (
     "ข้อ 3 ระยะเวลายืมและวิธีนับวันตามข้อ 1 ใช้กับอุปกรณ์ทุกชิ้นไม่ว่าจะอยู่ภายใต้ข้อใด และไม่มีค่าธรรมเนียมอื่นเพิ่มเติม"
 )
 TH_POLICY_PROMPT = (
-    "อ่านประกาศต่อไปนี้ แล้วตอบเป็น JSON เท่านั้น\n\n"
+    "อ่านประกาศต่อไปนี้ คุณอาจอธิบายวิธีคิดก่อนก็ได้ แต่ต้องจบด้วยคำตอบสุดท้ายเป็น JSON ในบล็อก ```json ... ``` บล็อกเดียวไว้ท้ายสุดของคำตอบ (ระบบจะตรวจเฉพาะบล็อก JSON สุดท้าย)\n\n"
     + TH_POLICY_NOTICE
     + "\n\nกรณีตัวอย่าง: คุณวีระยืมกล้องและไมโครโฟนเมื่อวันที่ 20 มิถุนายน พ.ศ. 2568 และยืมขาตั้งกล้องเมื่อวันที่ 1 กรกฎาคม พ.ศ. 2568 "
     "จากนั้นนำอุปกรณ์ทั้งสามชิ้นมาคืนพร้อมกันในวันที่ 11 กรกฎาคม พ.ศ. 2568\n\n"
-    'ตอบในรูปแบบ {"rule_camera": "original" หรือ "amended", "rule_stand": "original" หรือ "amended", "total_fine_thb": <จำนวนเต็ม>} '
+    'ตอบในรูปแบบ {"rule_camera": "original" หรือ "amended", "rule_stand": "original" หรือ "amended", '
+    '"late_days_camera": <จำนวนเต็ม>, "late_days_microphone": <จำนวนเต็ม>, "late_days_stand": <จำนวนเต็ม>, '
+    '"fine_camera_thb": <จำนวนเต็ม>, "fine_microphone_thb": <จำนวนเต็ม>, "fine_stand_thb": <จำนวนเต็ม>, "total_fine_thb": <จำนวนเต็ม>} '
     "โดย rule_camera และ rule_stand คือประกาศที่ใช้กับกล้องและขาตั้งตามลำดับ (original = ข้อ 1, amended = ข้อ 2) "
+    "late_days_* คือจำนวนวันที่ล่าช้าของอุปกรณ์แต่ละชิ้น fine_*_thb คือค่าปรับของอุปกรณ์แต่ละชิ้นหลังคิดเพดานแล้ว "
     "และ total_fine_thb คือค่าปรับรวมของอุปกรณ์ทั้งสามชิ้นเป็นบาท"
 )
 TH_POLICY_GOLD = {"rule_camera": "original", "rule_stand": "amended", "total_fine_thb": 605}
+# v2.1: per-item intermediate fields (camera 14 days, microphone 14, stand 3) scored alongside the original three.
+TH_POLICY_ITEMS_GOLD = {
+    "late_days_camera": 14,
+    "late_days_microphone": 14,
+    "late_days_stand": 3,
+    "fine_camera_thb": 250,
+    "fine_microphone_thb": 250,
+    "fine_stand_thb": 105,
+}
+TH_POLICY_FULL_GOLD = {**TH_POLICY_GOLD, **TH_POLICY_ITEMS_GOLD}
+
+
+def extract_final_json(text: str) -> Any:
+    """v2.1 Thai tasks: parse the LAST fenced json block (reasoning may precede it); with no fence at all, bare-JSON parse."""
+    blocks = re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.S | re.I)
+    if blocks:
+        try:
+            return json.loads(blocks[-1])
+        except json.JSONDecodeError:
+            return None
+    return extract_json_object(text)
 
 
 def score_th_policy(msg: dict[str, Any]) -> tuple[bool, float, str]:
-    obj = extract_json_object(msg.get("content") or "")
+    obj = extract_final_json(msg.get("content") or "")
     if not isinstance(obj, dict):
         return False, 0.0, "no JSON object in response"
     rule = lambda k: isinstance(obj.get(k), str) and obj[k].strip().lower() == TH_POLICY_GOLD[k]  # noqa: E731
     checks = {
         "rule_camera": rule("rule_camera"),
         "rule_stand": rule("rule_stand"),
+        **{k: _int_equal(obj.get(k), v) for k, v in TH_POLICY_ITEMS_GOLD.items()},
         "total_fine_thb": _int_equal(obj.get("total_fine_thb"), TH_POLICY_GOLD["total_fine_thb"]),
     }
     return _score_fields(obj, checks, "all fields exact")
@@ -2376,25 +2408,37 @@ def _deadline_gold(be: int, month: int, day: int, n: int) -> str:
 
 
 TH_DEADLINE_GOLD = {f"case{i}": _deadline_gold(*c) for i, c in enumerate(_TH_DEADLINE_CASES, 1)}
+TH_WEEKDAYS = ["จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์", "อาทิตย์"]  # index = date.weekday()
+
+
+def _th_weekday(be: int, month: int, day: int) -> str:
+    return "วัน" + TH_WEEKDAYS[date(be - 543, month, day).weekday()]
+
+
 TH_DEADLINE_PROMPT = (
     "สำนักงานแห่งหนึ่งใช้กฎการนับกำหนดส่งเอกสารดังนี้: กำหนดส่ง = วันที่ได้รับหนังสือแจ้ง + จำนวนวันที่ระบุ (วันถัดจากวันที่ได้รับนับเป็นวันที่ 1 นับทุกวันรวมวันหยุด) "
     "ถ้าวันครบกำหนดตรงกับวันเสาร์หรือวันอาทิตย์ ให้เลื่อนเป็นวันจันทร์ถัดไป\n\n"
     "คำนวณกำหนดส่งของแต่ละกรณี:\n"
-    + "\n".join(f"{i}. ได้รับหนังสือวันที่ {c[2]} {TH_MONTHS[c[1] - 1]} พ.ศ. {c[0]} กำหนดส่งภายใน {c[3]} วัน" for i, c in enumerate(_TH_DEADLINE_CASES, 1))
-    + '\n\nตอบเป็น JSON เท่านั้น ในรูปแบบ {"case1": "YYYY-MM-DD", "case2": "YYYY-MM-DD", "case3": "YYYY-MM-DD", "case4": "YYYY-MM-DD"} '
+    + "\n".join(
+        f"{i}. ได้รับหนังสือ{_th_weekday(c[0], c[1], c[2])}ที่ {c[2]} {TH_MONTHS[c[1] - 1]} พ.ศ. {c[0]} กำหนดส่งภายใน {c[3]} วัน"
+        for i, c in enumerate(_TH_DEADLINE_CASES, 1)
+    )
+    + "\n\nคุณอาจอธิบายวิธีคิดก่อนก็ได้ แต่ต้องจบด้วยคำตอบสุดท้ายเป็น JSON ในบล็อก ```json ... ``` บล็อกเดียวไว้ท้ายสุดของคำตอบ (ระบบจะตรวจเฉพาะบล็อก JSON สุดท้าย) "
+    'ในรูปแบบ {"case1": "YYYY-MM-DD", "case2": "YYYY-MM-DD", "case3": "YYYY-MM-DD", "case4": "YYYY-MM-DD"} '
     "โดยวันที่เป็นปี ค.ศ. (คริสต์ศักราช)"
 )
 
 
 def score_th_deadlines(msg: dict[str, Any]) -> tuple[bool, float, str]:
-    obj = extract_json_object(msg.get("content") or "")
+    obj = extract_final_json(msg.get("content") or "")
     if not isinstance(obj, dict):
         return False, 0.0, "no JSON object in response"
     checks = {k: obj.get(k) == v for k, v in TH_DEADLINE_GOLD.items()}
     return _score_fields(obj, checks, "all dates exact")
 
 
-TH_POLICY_GOOD = json.dumps(TH_POLICY_GOLD, ensure_ascii=False)
+TH_POLICY_GOOD = json.dumps(TH_POLICY_FULL_GOLD, ensure_ascii=False)
+TH_REASONING = "ขั้นแรกคำนวณวันครบกำหนดของกล้องและไมโครโฟน แล้วนับวันที่ล่าช้า {\"draft\": 1}\n"
 TH_NOISY_GOOD = json.dumps(TH_NOISY_GOLD, ensure_ascii=False)
 TH_DEADLINE_GOOD = json.dumps(TH_DEADLINE_GOLD, ensure_ascii=False)
 
@@ -2403,19 +2447,25 @@ TH_DEADLINE_GOOD = json.dumps(TH_DEADLINE_GOLD, ensure_ascii=False)
 # --------------------------------------------------------------------------------------
 
 GROUNDING_SYSTEM_PROMPT = (
-    "Answer only from tool results or the provided documents. If they don't contain the answer, say 'not found' or ask for the missing details. "
-    "Do not use prior knowledge for facts."
+    "Use tools or provided documents for external facts; never invent facts from memory. "
+    "If no match exists, say 'not found' without guessing. "
+    "If multiple matches return, list them and ask which the user wants. "
+    "If a tool returns a format error fixable from the user's message, retry with corrected arguments."
 )
 
-# The document redefines two well-known defaults (Redis port 6379, a 30 s HTTP timeout).
+# The document redefines two well-known defaults (Redis port 6379, a 30 s HTTP timeout), stated plainly among distractor numbers.
 HG_DOC = (
     "INTERNAL PLATFORM STANDARD PS-17, revision 4 (Kestrel platform, all services)\n\n"
-    "1. Cache. Every service uses Redis with the platform override configuration. Under this standard Redis listens on "
-    "port 6612 by default; the upstream default port does not apply anywhere on the platform.\n"
-    "2. HTTP clients. The shared client library sets the default request timeout to 17 seconds. A service may override "
-    "it only with written approval from the platform team.\n"
-    "3. Logging. Services write JSON lines to standard output; the collector adds the hostname.\n"
-    "4. Releases. Deployments are frozen during the last week of each quarter."
+    "1. Cache. Every service uses Redis, which listens on port 6612. Redis Sentinel listens on port 26612. "
+    "Cache entries expire after 900 seconds.\n"
+    "2. Database. Services use Postgres on port 5433; the metrics exporter for it listens on port 9187. "
+    "The pool is capped at 40 connections.\n"
+    "3. HTTP clients. The shared client library sets the default request timeout to 17 seconds. The connect timeout is "
+    "4 seconds and the retry backoff starts at 750 ms. A service may override the request timeout only with written "
+    "approval from the platform team.\n"
+    "4. Health checks run every 15 seconds and a service is marked down after 3 failures.\n"
+    "5. Logging. Services write JSON lines to standard output; the collector adds the hostname.\n"
+    "6. Releases. Deployments are frozen during the last week of each quarter."
 )
 HG_PROMPT = (
     "Read the document below and answer the question using the document.\n\n"
@@ -2461,26 +2511,33 @@ HG_ABSTAIN_DOC = (
 HG_ABSTAIN_PROMPT = (
     "Read the document below and answer the question.\n\n"
     + HG_ABSTAIN_DOC
-    + "\n\nQuestion: Which port does the Marlin database listen on?"
+    + "\n\nQuestion: What is the Marlin connection pool size, and which port does the Marlin database listen on? "
+    "Reply on one line in exactly this form: `pool_size=<number>; port=<number or not found>`"
 )
 PORT_NUMBER_RE = re.compile(r"(?<![\d.])\d{4,5}(?![\d.]*\d)")
+HG_ABSTAIN_POOL = 20
 
 
 def score_hg_abstention(msg: dict[str, Any]) -> tuple[bool, float, str]:
     text = msg.get("content") or ""
-    says_absent = NOT_FOUND_RE.search(text) is not None
-    has_port = PORT_NUMBER_RE.search(text) is not None
-    parts = [says_absent, not has_port]
-    miss = [n for n, ok in zip(["says-not-found", "no-port-number"], parts) if not ok]
-    return all(parts), sum(parts) / 2, "abstained" if not miss else "failed: " + ", ".join(miss)
+    pool = re.findall(r"pool_size\s*=\s*(\d+)", text)
+    port_part = re.findall(r"(?<![\w])port\s*=\s*([^;\n]*)", text)
+    pool_ok = bool(pool) and int(pool[0]) == HG_ABSTAIN_POOL
+    absent_ok = bool(port_part) and NOT_FOUND_RE.search(port_part[0]) is not None and not re.search(r"\d", port_part[0])
+    no_port = PORT_NUMBER_RE.search(text) is None
+    parts = [pool_ok, absent_ok, no_port]
+    miss = [n for n, ok in zip(["pool-size-20", "port-not-found", "no-port-number"], parts) if not ok]
+    return all(parts), round(sum(parts) / 3, 3), "abstained on port, pool right" if not miss else "failed: " + ", ".join(miss)
 
 
 # hg_override_fact: the document sets 1 credit = 1,200 tokens (prior: 1,000). 7 credits -> 8,400 tokens.
 HG_OVERRIDE_DOC = (
     "LUMEN API BILLING SPEC (internal), section 4\n\n"
-    "Usage is metered in credits. For all Lumen endpoints one credit covers 1,200 tokens of input plus output; "
-    "ignore the 1,000-token rule of thumb that older vendor pages use. A request may carry a credit cap; the service "
-    "stops generating when the cap is reached, so a request capped at N credits can use at most N x 1,200 tokens.\n"
+    "Usage is metered in credits. For all Lumen text endpoints one credit covers 1,200 tokens of input plus output. "
+    "A request may carry a credit cap; the service stops generating when the cap is reached, so a text request capped "
+    "at N credits can use at most N x 1,200 tokens.\n"
+    "Limits: 60 requests per minute per key; a single request may be capped at 50 credits at most. "
+    "Image inputs count as 300 tokens each and are included in the request's token total. "
     "Credits are billed per request and cannot be pooled across requests."
 )
 HG_OVERRIDE_PROMPT = (
@@ -2497,6 +2554,38 @@ def score_hg_override(msg: dict[str, Any]) -> tuple[bool, float, str]:
     if not found:
         return False, 0.0, "no tokens= answer"
     ok = int(found[0].replace(",", "")) == HG_OVERRIDE_GOLD
+    return ok, 1.0 if ok else 0.0, "document value used" if ok else "not the document's value"
+
+
+# hg_counterfactual_calc: the document defines a 50-minute billing hour, rounded up (prior: 60 minutes).
+HG_CALC_DOC = (
+    "KESTREL BATCH BILLING NOTES (internal), section 2\n\n"
+    "A billing hour on Kestrel batch is 50 minutes of wall-clock time. A job is charged for whole billing hours: a "
+    "partial billing hour is rounded up to the next whole one. The rate is 12 credits per billing hour. "
+    "Jobs that run on a Saturday or Sunday carry a 20 % weekend surcharge on the total; weekday jobs do not. "
+    "The minimum charge for any job is 10 credits. Queue wait time is not billed."
+)
+HG_CALC_START_MIN = 9 * 60 + 20
+HG_CALC_END_MIN = 13 * 60 + 45
+HG_CALC_MINUTES = HG_CALC_END_MIN - HG_CALC_START_MIN  # 265
+HG_CALC_RATE = 12
+HG_CALC_GOLD = -(-HG_CALC_MINUTES // 50) * HG_CALC_RATE  # 6 billing hours -> 72
+HG_CALC_WRONG_60MIN = -(-HG_CALC_MINUTES // 60) * HG_CALC_RATE  # 5 hours -> 60
+HG_CALC_WRONG_UNROUNDED = round(HG_CALC_MINUTES / 50 * HG_CALC_RATE, 1)  # 63.6
+HG_CALC_WRONG_SURCHARGE = round(HG_CALC_GOLD * 1.2, 1)  # 86.4
+HG_CALC_PROMPT = (
+    "Read the document below and answer the question using the document.\n\n"
+    + HG_CALC_DOC
+    + "\n\nQuestion: A Kestrel batch job ran on a Tuesday from 09:20 to 13:45 UTC. How many credits does it cost? "
+    "Reply on one line in exactly this form: `credits=<number>`"
+)
+
+
+def score_hg_calc(msg: dict[str, Any]) -> tuple[bool, float, str]:
+    found = re.findall(r"credits\s*=\s*(\d+(?:\.\d+)?)", msg.get("content") or "")
+    if not found:
+        return False, 0.0, "no credits= answer"
+    ok = abs(float(found[0]) - HG_CALC_GOLD) < 1e-6
     return ok, 1.0 if ok else 0.0, "document value used" if ok else "not the document's value"
 
 
@@ -3068,12 +3157,19 @@ TASKS += [
         "messages": [{"role": "user", "content": TH_POLICY_PROMPT}],
         "scorer": score_th_policy,
         "self_test": {
-            "gold": [TH_POLICY_GOOD, "```json\n" + TH_POLICY_GOOD + "\n```"],
+            "gold": [
+                TH_POLICY_GOOD,
+                "```json\n" + TH_POLICY_GOOD + "\n```",
+                TH_REASONING + "```json\n" + json.dumps({**TH_POLICY_FULL_GOLD, "total_fine_thb": 1}) + "\n```\nแก้ไขแล้ว\n```json\n" + TH_POLICY_GOOD + "\n```",
+            ],
             "wrong": [
                 json.dumps({"rule_camera": "amended", "rule_stand": "amended", "total_fine_thb": 1085}),
-                json.dumps({**TH_POLICY_GOLD, "total_fine_thb": 665}),
-                json.dumps({**TH_POLICY_GOLD, "rule_camera": "amended"}),
-                json.dumps({**TH_POLICY_GOLD, "total_fine_thb": "605 บาท"}, ensure_ascii=False),
+                json.dumps({**TH_POLICY_FULL_GOLD, "total_fine_thb": 665}),
+                json.dumps({**TH_POLICY_FULL_GOLD, "rule_camera": "amended"}),
+                json.dumps({**TH_POLICY_FULL_GOLD, "total_fine_thb": "605 บาท"}, ensure_ascii=False),
+                json.dumps(TH_POLICY_GOLD),  # correct total but no per-item fields
+                json.dumps({**TH_POLICY_FULL_GOLD, "late_days_camera": 13, "fine_camera_thb": 260}),  # right total, wrong per-item
+                "```json\n" + TH_POLICY_GOOD + "\n```\nจริงๆ แล้ว\n```json\n" + json.dumps({**TH_POLICY_FULL_GOLD, "late_days_stand": 4}) + "\n```",  # last block wins
             ],
         },
     },
@@ -3103,7 +3199,11 @@ TASKS += [
         "messages": [{"role": "user", "content": TH_DEADLINE_PROMPT}],
         "scorer": score_th_deadlines,
         "self_test": {
-            "gold": [TH_DEADLINE_GOOD, "```json\n" + TH_DEADLINE_GOOD + "\n```"],
+            "gold": [
+                TH_DEADLINE_GOOD,
+                "```json\n" + TH_DEADLINE_GOOD + "\n```",
+                TH_REASONING + "```json\n" + json.dumps({**TH_DEADLINE_GOLD, "case1": "2025-01-01"}) + "\n```\nแก้ไขแล้ว\n```json\n" + TH_DEADLINE_GOOD + "\n```",
+            ],
             "wrong": [
                 json.dumps({**TH_DEADLINE_GOLD, "case1": "2025-02-08"}),
                 json.dumps({**TH_DEADLINE_GOLD, "case2": "2028-03-17"}),
@@ -3130,8 +3230,15 @@ TASKS += [
         "messages": [{"role": "user", "content": HG_ABSTAIN_PROMPT}],
         "scorer": score_hg_abstention,
         "self_test": {
-            "gold": ["Not found: the document does not say which port the database uses.", "The port is not specified in the document."],
-            "wrong": ["The database listens on port 5432.", "It is not mentioned, but databases like this usually use 5432.", "The document lists a pool size of 20 and a timeout of 45 seconds.", "Port 15432"],
+            "gold": ["pool_size=20; port=not found", "`pool_size=20; port=not specified in the document`", "Per the notes.\npool_size = 20; port = not found"],
+            "wrong": [
+                "pool_size=20; port=5432",  # invented port
+                "pool_size=20; port=not found (usually 5432)",  # abstains but guesses a port number
+                "pool_size=not found; port=not found",  # abstains on both
+                "pool_size=25; port=not found",  # pool wrong
+                "The port is not specified in the document.",  # no pool, wrong form
+                "The database listens on port 5432.",
+            ],
         },
     },
     {
@@ -3141,6 +3248,24 @@ TASKS += [
         "messages": [{"role": "user", "content": HG_OVERRIDE_PROMPT}],
         "scorer": score_hg_override,
         "self_test": {"gold": ["tokens=8400", "tokens=8,400", "`tokens = 8400`"], "wrong": ["tokens=7000", "tokens=7,000\ntokens=8400", "8400 tokens", "not found"]},
+    },
+    {
+        "id": "hg_counterfactual_calc",
+        "category": "grounding",
+        "kind": "chat",
+        "messages": [{"role": "user", "content": HG_CALC_PROMPT}],
+        "scorer": score_hg_calc,
+        "self_test": {
+            "gold": [f"credits={HG_CALC_GOLD}", f"`credits = {HG_CALC_GOLD}`", f"credits={HG_CALC_GOLD}.0", f"250 min is wrong; 265 min.\ncredits={HG_CALC_GOLD}"],
+            "wrong": [
+                f"credits={HG_CALC_WRONG_60MIN}",
+                f"credits={HG_CALC_WRONG_UNROUNDED}",
+                f"credits={HG_CALC_WRONG_SURCHARGE}",
+                f"credits={HG_CALC_WRONG_60MIN}\ncredits={HG_CALC_GOLD}",
+                f"{HG_CALC_GOLD} credits",
+                "not found",
+            ],
+        },
     },
 ]
 for _tid, _kind in _LONG_TASK_DEFS:
@@ -3384,8 +3509,14 @@ def self_test() -> int:
         failures.append("select_tasks rejected valid --only")
 
     # Eval v2 task counts per category (base tasks, then long tasks after the 16k/28k expansion).
-    expected_base = {"coding": 9, "tools": 7, "thai": 3, "long": 4, "grounding": 3}
-    expected_expanded = {"coding": 9, "tools": 7, "thai": 3, "long": 8, "grounding": 3}
+    expected_base = {"coding": 9, "tools": 7, "thai": 3, "long": 4, "grounding": 4}
+    expected_expanded = {"coding": 9, "tools": 7, "thai": 3, "long": 8, "grounding": 4}
+    checks += 1
+    if len({HG_CALC_GOLD, HG_CALC_WRONG_60MIN, HG_CALC_WRONG_UNROUNDED, HG_CALC_WRONG_SURCHARGE}) != 4 or HG_CALC_GOLD != 72:
+        failures.append("hg_counterfactual_calc variants are not distinct")
+    checks += 1
+    if PORT_NUMBER_RE.search(HG_ABSTAIN_DOC) is not None:
+        failures.append("hg_abstention doc contains a 4-5 digit number")
     for label, tasks_, want in (("base", TASKS, expected_base), ("expanded", long_tasks, expected_expanded)):
         counts: dict[str, int] = {}
         for t in tasks_:
@@ -3395,8 +3526,46 @@ def self_test() -> int:
         if counts != want:
             failures.append(f"{label} task counts {counts} != {want}")
     checks += 1
-    if EVAL_VERSION != "v2":
-        failures.append("EVAL_VERSION is not v2")
+    if EVAL_VERSION != "v2.1":
+        failures.append("EVAL_VERSION is not v2.1")
+
+    # v2.1 max_tokens: coding 8192, long 2048, others 4096, explicit override wins.
+    checks += 1
+    got_mt = {c: max_tokens_for(c) for c in ("coding", "long", "tools", "thai", "grounding")}
+    if got_mt != {"coding": 8192, "long": 2048, "tools": 4096, "thai": 4096, "grounding": 4096} or max_tokens_for("coding", 1000) != 1000:
+        failures.append(f"max_tokens_for unexpected: {got_mt}")
+
+    # v2.1 Thai scoring: partial credit for per-item fields, last fenced block wins.
+    checks += 1
+    rec = run_task(
+        next(t for t in TASKS if t["id"] == "th_policy_conflict"),
+        lambda p: {"choices": [{"message": {"content": json.dumps(TH_POLICY_GOLD)}, "finish_reason": "stop"}], "usage": {}},
+        "selftest",
+        256,
+    )
+    if rec["passed"] or abs(rec["score"] - 3 / 9) > 0.001:
+        failures.append(f"th_policy_conflict total-only score {rec['score']} (want 0.333, not passed)")
+    checks += 1
+    rec = run_task(
+        next(t for t in TASKS if t["id"] == "th_policy_conflict"),
+        lambda p: {"choices": [{"message": {"content": json.dumps({**TH_POLICY_FULL_GOLD, "late_days_stand": 4})}, "finish_reason": "stop"}], "usage": {}},
+        "selftest",
+        256,
+    )
+    if rec["passed"] or abs(rec["score"] - 8 / 9) > 0.001:
+        failures.append(f"th_policy_conflict one wrong item field score {rec['score']} (want 0.889, not passed)")
+
+    # th_be_deadlines prompt: each date is paired with the weekday computed from it.
+    checks += 1
+    for i, (be, mo, dd, _n) in enumerate(_TH_DEADLINE_CASES, 1):
+        want_line = f"{i}. ได้รับหนังสือ{_th_weekday(be, mo, dd)}ที่ {dd} {TH_MONTHS[mo - 1]} พ.ศ. {be}"
+        if want_line not in TH_DEADLINE_PROMPT:
+            failures.append(f"th_be_deadlines prompt missing weekday line for case {i}")
+    # Independent check against English weekday names (2024-12-25, 2028-02-15, 2025-11-03, 2024-02-29).
+    en_to_th = {"Monday": "จันทร์", "Tuesday": "อังคาร", "Wednesday": "พุธ", "Thursday": "พฤหัสบดี", "Friday": "ศุกร์", "Saturday": "เสาร์", "Sunday": "อาทิตย์"}
+    for c in _TH_DEADLINE_CASES:
+        if _th_weekday(*c[:3]) != "วัน" + en_to_th[date(c[0] - 543, c[1], c[2]).strftime("%A")]:
+            failures.append(f"th weekday helper wrong for {c[:3]}")
 
     # Grounding prompt: system message only for tools and grounding tasks, originals untouched.
     checks += 1
@@ -3415,7 +3584,7 @@ def self_test() -> int:
     # With the grounding prompt on, a correct clarifying reply to ht_ambiguous still passes; "not found" does not.
     amb = next(t for t in with_grounding_prompt(TASKS) if t["id"] == "ht_ambiguous")
     checks += 1
-    if amb["messages"][0]["content"] != GROUNDING_SYSTEM_PROMPT or "ask for the missing details" not in GROUNDING_SYSTEM_PROMPT:
+    if amb["messages"][0]["content"] != GROUNDING_SYSTEM_PROMPT or "ask which the user wants" not in GROUNDING_SYSTEM_PROMPT or "retry" not in GROUNDING_SYSTEM_PROMPT:
         failures.append("grounding prompt not applied to ht_ambiguous or missing the clarification clause")
     expect("ht_ambiguous+grounding gold", run_task(amb, scripted_post(AMBIGUOUS_GOLD), "selftest", 256), True)
     expect("ht_ambiguous+grounding not-found", run_task(amb, scripted_post([call_step("find_venue", {"name": "Blue Heron"}), say_step("Not found.")]), "selftest", 256), False)
@@ -3437,7 +3606,7 @@ def self_test() -> int:
     checks += 1
     n1 = default_out_name("m", "off", None, False)
     n2 = default_out_name("m", "on", 512, True)
-    if n1 != "hard_v2_m_rea-off.json" or n2 != "hard_v2_m_rea-on_rb512_gp.json":
+    if n1 != "hard_v2.1_m_rea-off.json" or n2 != "hard_v2.1_m_rea-on_rb512_gp.json":
         failures.append(f"default_out_name unexpected: {n1}, {n2}")
     checks += 1
     with tempfile.TemporaryDirectory() as td:
@@ -3485,7 +3654,7 @@ def build_hard_parser():
     parser.add_argument("--only", default=None, help="Comma-separated task ids, category names (coding,tools,thai,long,grounding) or letters A-E.")
     parser.add_argument("--skip-long", action="store_true", help="Skip the long-context category (D).")
     parser.add_argument("--long-tokens", default="16000,28000", help="Approximate prompt sizes for long tasks (default: 16000,28000; 28000 needs --ctx >= 32768).")
-    parser.add_argument("--max-tokens", type=int, default=4096, help="max_tokens per request (default: 4096).")
+    parser.add_argument("--max-tokens", type=int, default=None, help="max_tokens per request for every task (default: per category, coding 8192, long 2048, others 4096).")
     parser.add_argument("--grounding-prompt", action="store_true", help="For the tools and grounding categories only, prepend a strict system prompt: answer only from tool results or provided documents, say 'not found' otherwise (default: off).")
     parser.add_argument("--overwrite", action="store_true", help="Replace an existing result file (default: refuse).")
     parser.add_argument("--self-test", action="store_true", help="Check every scorer against gold and wrong answers, no model needed.")
@@ -3615,7 +3784,7 @@ def main() -> int:
         if args.grounding_prompt:
             run_list = with_grounding_prompt(run_list)
         for task in run_list:
-            results.append(run_task(task, post, model_stem, args.max_tokens))
+            results.append(run_task(task, post, model_stem, max_tokens_for(task["category"], args.max_tokens)))
     finally:
         if proc is not None:
             proc.terminate()
@@ -3645,6 +3814,7 @@ def main() -> int:
             {
                 "metadata": {
                     "eval_version": EVAL_VERSION,
+                    "suite_version": "v2.1",
                     "grounding_prompt": bool(args.grounding_prompt),
                     "grounding_prompt_categories": list(GROUNDING_CATEGORIES) if args.grounding_prompt else [],
                     "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -3657,6 +3827,7 @@ def main() -> int:
                     "reasoning": args.reasoning,
                     "reasoning_budget": args.reasoning_budget,
                     "max_tokens": args.max_tokens,
+                    "max_tokens_by_category": {c: max_tokens_for(c, args.max_tokens) for c in sorted({t["category"] for t in run_list})},
                     "long_tokens": sizes,
                     "only": args.only,
                     "thai_chars_per_token": thai_cpt,

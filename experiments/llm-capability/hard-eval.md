@@ -24,7 +24,25 @@ script; no real data.
   fail); exit non-zero on any mismatch. Tool tasks are tested by replaying a scripted gold call
   sequence through the tool loop.
 
-## v2 (2026-12-13, current) — 26 tasks, 30 after 16K/28K expansion
+## v2.1 (2026-12-13, current) — 27 tasks, 31 after expansion
+Built from the PLAN § Later fix list (Gemini consult on v2 results). `metadata.eval_version` = `v2.1`,
+default output `out/hard_v2.1_*.json`. **Not comparable with v2** on coding, long, Thai and grounding; v2
+files stay as the v2 baseline.
+
+- **Thai:** both tasks now allow reasoning first and score the **last** fenced ```json block (bare JSON as
+  fallback). `th_policy_conflict` also scores per-item late days (14/14/3) and fines (250/250/105): 9 fields,
+  partial credit, pass needs all. `th_be_deadlines` gives each receipt date's Thai weekday. Golds unchanged.
+- **max_tokens per category:** coding 8192, long 2048 (16K and 28K alike), others 4096; `--max-tokens` overrides all.
+- **Grounding (4):** override cues removed and values stated plainly among distractor ports/timeouts/limits;
+  `hg_abstention` is two-part (`pool_size=20; port=not found`, 3 checks); new `hg_counterfactual_calc`
+  (50-minute billing hour rounded up, 265 min → `credits=72`; wrong variants 60, 63.6, 86.4).
+- **`--grounding-prompt` text** now keeps clarifying and retries: "Use tools or provided documents for external
+  facts; never invent facts from memory. If no match exists, say 'not found' without guessing. If multiple
+  matches return, list them and ask which the user wants. If a tool returns a format error fixable from the
+  user's message, retry with corrected arguments."
+- Self-test: 216 checks.
+
+## v2 (2026-12-13, superseded by v2.1) — 26 tasks, 30 after 16K/28K expansion
 v1 (below, kept for history) saturated on Thai and tools. v2 scores are **not comparable** with v1 files
 (`metadata.eval_version` = `v2`; absent in v1). Decision: DECISIONS D-012.
 
