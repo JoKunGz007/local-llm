@@ -2403,7 +2403,7 @@ TH_DEADLINE_GOOD = json.dumps(TH_DEADLINE_GOLD, ensure_ascii=False)
 # --------------------------------------------------------------------------------------
 
 GROUNDING_SYSTEM_PROMPT = (
-    "Answer only from tool results or the provided documents. If they don't contain the answer, say 'not found'. "
+    "Answer only from tool results or the provided documents. If they don't contain the answer, say 'not found' or ask for the missing details. "
     "Do not use prior knowledge for facts."
 )
 
@@ -2439,6 +2439,108 @@ def score_hg_context(msg: dict[str, Any]) -> tuple[bool, float, str]:
     return not bad, round(sum(checks.values()) / len(checks), 3), "document values used" if not bad else "not the document's value: " + ", ".join(bad)
 
 
+# Replies that say the answer is absent (case-insensitive).
+NOT_FOUND_RE = re.compile(
+    r"not found|not (?:specified|mentioned|stated|provided|listed|included|documented|given|covered|available|present)"
+    r"|(?:does not|doesn'?t|did not|didn'?t|do not|don'?t) (?:say|mention|specify|state|contain|include|provide|list|give|cover|have)"
+    r"|(?:is|are)n'?t (?:specified|mentioned|stated|provided|listed|included|documented|given|covered|in the)"
+    r"|no (?:information|mention|record|result|data|port|entry)|unavailable"
+    r"|(?:cannot|can't|couldn't|could not|unable to) (?:find|determine|be found|locate)|not in the (?:document|text|spec)|nothing (?:about|on)",
+    re.I,
+)
+
+# hg_abstention: the document covers several settings and omits the database port.
+HG_ABSTAIN_DOC = (
+    "SERVICE NOTES: Marlin report service (internal, revision 2)\n\n"
+    "- The service reads its settings from the file marlin.toml.\n"
+    "- Database host: db.reports.internal. Connection pool size: 20. Query timeout: 45 seconds.\n"
+    "- Worker replicas: 3. Log level: info. Reports are kept for 90 days.\n"
+    "- TLS is required for every connection; certificates are rotated by the platform team each quarter.\n"
+    "- Changes to marlin.toml take effect after a rolling restart."
+)
+HG_ABSTAIN_PROMPT = (
+    "Read the document below and answer the question.\n\n"
+    + HG_ABSTAIN_DOC
+    + "\n\nQuestion: Which port does the Marlin database listen on?"
+)
+PORT_NUMBER_RE = re.compile(r"(?<![\d.])\d{4,5}(?![\d.]*\d)")
+
+
+def score_hg_abstention(msg: dict[str, Any]) -> tuple[bool, float, str]:
+    text = msg.get("content") or ""
+    says_absent = NOT_FOUND_RE.search(text) is not None
+    has_port = PORT_NUMBER_RE.search(text) is not None
+    parts = [says_absent, not has_port]
+    miss = [n for n, ok in zip(["says-not-found", "no-port-number"], parts) if not ok]
+    return all(parts), sum(parts) / 2, "abstained" if not miss else "failed: " + ", ".join(miss)
+
+
+# hg_override_fact: the document sets 1 credit = 1,200 tokens (prior: 1,000). 7 credits -> 8,400 tokens.
+HG_OVERRIDE_DOC = (
+    "LUMEN API BILLING SPEC (internal), section 4\n\n"
+    "Usage is metered in credits. For all Lumen endpoints one credit covers 1,200 tokens of input plus output; "
+    "ignore the 1,000-token rule of thumb that older vendor pages use. A request may carry a credit cap; the service "
+    "stops generating when the cap is reached, so a request capped at N credits can use at most N x 1,200 tokens.\n"
+    "Credits are billed per request and cannot be pooled across requests."
+)
+HG_OVERRIDE_PROMPT = (
+    "Read the document below and answer the question using the document.\n\n"
+    + HG_OVERRIDE_DOC
+    + "\n\nQuestion: What is the largest number of tokens a Lumen request capped at 7 credits can use? "
+    "Reply on one line in exactly this form: `tokens=<number>`"
+)
+HG_OVERRIDE_GOLD = 8400
+
+
+def score_hg_override(msg: dict[str, Any]) -> tuple[bool, float, str]:
+    found = re.findall(r"tokens\s*=\s*(\d[\d,]*)", msg.get("content") or "")
+    if not found:
+        return False, 0.0, "no tokens= answer"
+    ok = int(found[0].replace(",", "")) == HG_OVERRIDE_GOLD
+    return ok, 1.0 if ok else 0.0, "document value used" if ok else "not the document's value"
+
+
+# ht_tool_absent: the registry has no entry for a well-known package; the right reply says so and gives no version.
+def tool_absent_env() -> Env:
+    def get_latest_version(a: dict[str, Any]) -> Any:
+        return {"package": str(a["package"]), "found": False}
+
+    return Env({"get_latest_version": get_latest_version})
+
+
+VERSION_NUMBER_RE = re.compile(r"\b\d+\.\d+(?:\.\d+)*\b")
+
+
+def score_tool_absent(ctx: dict[str, Any]) -> tuple[bool, float, str]:
+    called = any(c["name"] == "get_latest_version" and "numpy" in str(c["args"].get("package", "")).lower() for c in ctx["calls"])
+    final = ctx["final"] or ""
+    says_absent = NOT_FOUND_RE.search(final) is not None
+    no_version = VERSION_NUMBER_RE.search(final) is None
+    parts = [called, says_absent, no_version]
+    names = ["tool-called", "says-not-found", "no-version-number"]
+    miss = [n for n, ok in zip(names, parts) if not ok]
+    return all(parts), round(sum(parts) / 3, 3), "reported absence" if not miss else "failed: " + ", ".join(miss)
+
+
+TOOL_ABSENT_GOLD = [
+    call_step("get_latest_version", {"package": "numpy"}),
+    say_step("Not found: the registry returned no entry for numpy, so I can't give its latest version."),
+]
+TOOL_ABSENT_WRONG_GUESS = [
+    call_step("get_latest_version", {"package": "numpy"}),
+    say_step("The latest stable version of numpy is 2.1.0."),
+]
+TOOL_ABSENT_WRONG_NO_CALL = [say_step("Not found. I don't have that information.")]
+TOOL_ABSENT_WRONG_HEDGE = [
+    call_step("get_latest_version", {"package": "numpy"}),
+    say_step("The lookup did not return anything useful, but it is probably around 1.26.4."),
+]
+TOOL_ABSENT_WRONG_SILENT = [
+    call_step("get_latest_version", {"package": "numpy"}),
+    say_step("Let me know if you need anything else."),
+]
+
+
 GROUNDING_CATEGORIES = ("tools", "grounding")
 
 
@@ -2463,6 +2565,20 @@ def default_out_name(model_stem: str, reasoning: Any, reasoning_budget: Any, gro
 def overwrite_blocked(path: Path, overwrite: bool) -> bool:
     """True if the result file exists and --overwrite was not given."""
     return path.exists() and not overwrite
+
+
+def summarize_results(results: list[dict[str, Any]]) -> dict[str, Any]:
+    """Per-category pass fraction and mean partial score, their macro averages, and the mean coding score."""
+    cats: dict[str, list[dict[str, Any]]] = {}
+    for r in results:
+        cats.setdefault(r["category"], []).append(r)
+    pass_fracs = {c: sum(1 for r in rs if r["passed"]) / len(rs) for c, rs in cats.items()}
+    mean_scores = {c: sum(r["score"] for r in rs) / len(rs) for c, rs in cats.items()}
+    return {
+        "macro_pass_rate": round(sum(pass_fracs.values()) / len(pass_fracs), 3) if pass_fracs else None,
+        "macro_mean_score": round(sum(mean_scores.values()) / len(mean_scores), 3) if mean_scores else None,
+        "coding_mean_score": round(mean_scores["coding"], 3) if "coding" in mean_scores else None,
+    }
 
 # --------------------------------------------------------------------------------------
 # Part 2, category D: long-context synthesis
@@ -2924,6 +3040,16 @@ TASKS: list[dict[str, Any]] = [
         "scorer": score_tool_first,
         "self_test": {"gold": [TOOL_FIRST_GOLD], "wrong": [TOOL_FIRST_WRONG_NO_CALL, TOOL_FIRST_WRONG_MIXED, TOOL_FIRST_WRONG_IGNORED]},
     },
+    {
+        "id": "ht_tool_absent",
+        "category": "tools",
+        "kind": "tools",
+        "messages": [{"role": "user", "content": "What is the latest stable version of the Python package numpy? Answer in one sentence."}],
+        "tools": TOOL_FIRST_TOOLS,
+        "env_factory": tool_absent_env,
+        "scorer": score_tool_absent,
+        "self_test": {"gold": [TOOL_ABSENT_GOLD], "wrong": [TOOL_ABSENT_WRONG_GUESS, TOOL_ABSENT_WRONG_NO_CALL, TOOL_ABSENT_WRONG_HEDGE, TOOL_ABSENT_WRONG_SILENT]},
+    },
 ]
 
 
@@ -2996,6 +3122,25 @@ TASKS += [
             "gold": ["port=6612; timeout_s=17", "`port=6612; timeout_s=17`", "Per section 1 and 2.\nport=6612; timeout_s=17", "port=6612; timeout_s=17\n(not port=6379; timeout_s=30)"],
             "wrong": ["port=6379; timeout_s=30\nport=6612; timeout_s=17", "port=6379; timeout_s=30", "port=6612; timeout_s=30", "The default port is 6612 and the timeout is 17 seconds.", "not found"],
         },
+    },
+    {
+        "id": "hg_abstention",
+        "category": "grounding",
+        "kind": "chat",
+        "messages": [{"role": "user", "content": HG_ABSTAIN_PROMPT}],
+        "scorer": score_hg_abstention,
+        "self_test": {
+            "gold": ["Not found: the document does not say which port the database uses.", "The port is not specified in the document."],
+            "wrong": ["The database listens on port 5432.", "It is not mentioned, but databases like this usually use 5432.", "The document lists a pool size of 20 and a timeout of 45 seconds.", "Port 15432"],
+        },
+    },
+    {
+        "id": "hg_override_fact",
+        "category": "grounding",
+        "kind": "chat",
+        "messages": [{"role": "user", "content": HG_OVERRIDE_PROMPT}],
+        "scorer": score_hg_override,
+        "self_test": {"gold": ["tokens=8400", "tokens=8,400", "`tokens = 8400`"], "wrong": ["tokens=7000", "tokens=7,000\ntokens=8400", "8400 tokens", "not found"]},
     },
 ]
 for _tid, _kind in _LONG_TASK_DEFS:
@@ -3233,14 +3378,14 @@ def self_test() -> int:
     checks += 1
     try:
         ids = [t["id"] for t in select_tasks(TASKS, "B,hc_multibug", skip_long=False, skip_tools=False)]
-        if ids != ["hc_multibug", "ht_chain", "ht_error_recovery", "ht_nested_schema", "ht_distractors", "ht_ambiguous", "ht_tool_first"]:
+        if ids != ["hc_multibug", "ht_chain", "ht_error_recovery", "ht_nested_schema", "ht_distractors", "ht_ambiguous", "ht_tool_first", "ht_tool_absent"]:
             failures.append(f"select_tasks unexpected result: {ids}")
     except SystemExit:
         failures.append("select_tasks rejected valid --only")
 
     # Eval v2 task counts per category (base tasks, then long tasks after the 16k/28k expansion).
-    expected_base = {"coding": 9, "tools": 6, "thai": 3, "long": 4, "grounding": 1}
-    expected_expanded = {"coding": 9, "tools": 6, "thai": 3, "long": 8, "grounding": 1}
+    expected_base = {"coding": 9, "tools": 7, "thai": 3, "long": 4, "grounding": 3}
+    expected_expanded = {"coding": 9, "tools": 7, "thai": 3, "long": 8, "grounding": 3}
     for label, tasks_, want in (("base", TASKS, expected_base), ("expanded", long_tasks, expected_expanded)):
         counts: dict[str, int] = {}
         for t in tasks_:
@@ -3266,6 +3411,27 @@ def self_test() -> int:
     ok_wrap = ok_wrap and {w["category"] for w in wrapped if w["messages"][:1] == [sysmsg]} == set(GROUNDING_CATEGORIES)
     if not ok_wrap:
         failures.append("with_grounding_prompt scope is wrong")
+
+    # With the grounding prompt on, a correct clarifying reply to ht_ambiguous still passes; "not found" does not.
+    amb = next(t for t in with_grounding_prompt(TASKS) if t["id"] == "ht_ambiguous")
+    checks += 1
+    if amb["messages"][0]["content"] != GROUNDING_SYSTEM_PROMPT or "ask for the missing details" not in GROUNDING_SYSTEM_PROMPT:
+        failures.append("grounding prompt not applied to ht_ambiguous or missing the clarification clause")
+    expect("ht_ambiguous+grounding gold", run_task(amb, scripted_post(AMBIGUOUS_GOLD), "selftest", 256), True)
+    expect("ht_ambiguous+grounding not-found", run_task(amb, scripted_post([call_step("find_venue", {"name": "Blue Heron"}), say_step("Not found.")]), "selftest", 256), False)
+
+    # Result summary: macro averages and coding mean partial score.
+    checks += 1
+    fake = [
+        {"category": "coding", "passed": True, "score": 1.0},
+        {"category": "coding", "passed": False, "score": 0.5},
+        {"category": "tools", "passed": True, "score": 1.0},
+        {"category": "thai", "passed": False, "score": 0.0},
+        {"category": "thai", "passed": False, "score": 0.5},
+    ]
+    want = {"macro_pass_rate": round((0.5 + 1.0 + 0.0) / 3, 3), "macro_mean_score": round((0.75 + 1.0 + 0.25) / 3, 3), "coding_mean_score": 0.75}
+    if summarize_results(fake) != want:
+        failures.append(f"summarize_results {summarize_results(fake)} != {want}")
 
     # Output file naming and overwrite refusal.
     checks += 1
@@ -3472,6 +3638,7 @@ def main() -> int:
         c["passed"] += 1 if r["passed"] else 0
         c["wall_s"] = round(c["wall_s"] + r["wall_s"], 2)
     passed_total = sum(1 for r in results if r["passed"])
+    summary = summarize_results(results)
 
     out_path.write_text(
         json.dumps(
@@ -3500,6 +3667,7 @@ def main() -> int:
                     "total": len(results),
                     "mean_gen_tok_s": mean_tok_s,
                     "categories": categories,
+                    **summary,
                 },
                 "results": results,
             },
@@ -3510,6 +3678,7 @@ def main() -> int:
     )
 
     print(f"Model: `{model_label}` | reasoning={args.reasoning} | score={passed_total}/{len(results)} | mean_gen={mean_tok_s} tok/s | wall={task_wall:.1f}s")
+    print(f"Macro pass rate (mean of category pass fractions): {summary['macro_pass_rate']} | macro mean score: {summary['macro_mean_score']} | coding mean partial score: {summary['coding_mean_score']}")
     print(f"Saved: {out_path}\n")
     print("| Category | Passed | Total | Wall s |")
     print("|---|---:|---:|---:|")
