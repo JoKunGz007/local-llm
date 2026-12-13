@@ -110,7 +110,23 @@ dated memos / changelogs / staff records plus generated filler, sized by `--long
   and the CPU-side experts come from the mmapped trunk, paged in when RAM runs short (9.1 GB free
   after the run). A 28K prefill looks up table rows for every prompt token, so it is the step most
   exposed to disk and page-cache speed; llama.cpp also warns that CPU overrides with mmap are slower
-  than `--load-mode none`, which lazy mode does not allow. Next: repeat the long tasks with heavy apps closed and
+  than `--load-mode none`, which lazy mode does not allow.
+
+- Long tasks only (`--only long`), MTP off then on back to back, 2026-12-13 evening. Phone Link, Google
+  Drive, Radeon Software and an idle terminal closed; Claude and one Edge window open; GPU mode not
+  switched. RAM, disk reads and GPU logged every 2 s (`out/long_{off,mtp}_{sys,gpu}.csv`).
+
+  | Run | Long | Wall | Mean tg | 28K prefill | Available RAM min / median | Disk read total | Peak VRAM |
+  |---|---:|---:|---:|---:|---:|---:|---:|
+  | MTP off | 6/6 | 283 s | 30.4 | 600–650 tok/s, steady | 98 / 266 MB | 15.3 GB | 6,137 MiB |
+  | MTP on | 6/6 | 335 s | 29.7 | 595 → 356 tok/s | 35 / 392 MB | 40.6 GB | 7,006 MiB |
+
+  Run alone, the long tasks took 283 s instead of 514 s inside the full eval, with no prefill decay:
+  the earlier decay builds up over a long session. RAM was full the whole time (available RAM under
+  0.4 GB median), so the weights page from NVMe. MTP gives no decode gain at 16–28K (29.7 vs 30.4)
+  and reads 2.6× as much from disk; its last 28K task fell to 356 tok/s prefill and 19.7 tok/s
+  decode. **Conclusion:** use `draft-mtp` for short prompts (chat, coding, tools: ~1.7×), leave it off
+  for long documents. More RAM is the real fix for long context. Next: repeat the long tasks with heavy apps closed and
   RAM logged, MTP on vs off back to back.
 
 ## Check before use
