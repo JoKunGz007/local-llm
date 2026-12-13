@@ -131,3 +131,8 @@ is. If a GPU run ever disagrees with CPU, upgrade that one package first. The in
 - **Avoid:** use `--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU`. `bench_cap.py` / `bench_niah.py`
   default to `--load-mode none` at `--ngl >= 99`, so pass `--load-mode mmap` for MoE + n-gram models.
 - **Check:** `bin/llama-cpp/llama-server.exe --help | grep -A4 lazy-mode`.
+
+## Qwen4-35B-A3B long prompts are RAM-bound: raising `-ncmoe` makes it worse (2026-12-13)
+- **Symptom:** on 15.2 GB RAM, 16–28K prompts read 15–46 GB from NVMe per 6-task run and prefill decays over a long session; available RAM stays under ~0.4 GB.
+- **Cause:** the 11.06 GiB trunk is mmapped and the n-gram table streams lazily, so CPU-side experts page from disk. A higher `-ncmoe` puts more experts on the CPU (in RAM), and `--spec-type draft-mtp` adds memory pressure (2.6× the disk reads). `llama-server` also keeps up to 8 GiB of old prompt state by default (`--cache-ram 8192`); setting it to 0 did not offset `-ncmoe 30`.
+- **Fix / rule:** for long prompts use MTP off at `-ncmoe 28`; use `draft-mtp` only for short prompts. Evidence: [hard-eval.md](experiments/llm-capability/hard-eval.md).
