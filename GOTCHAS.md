@@ -136,3 +136,9 @@ is. If a GPU run ever disagrees with CPU, upgrade that one package first. The in
 - **Symptom:** on 15.2 GB RAM, 16–28K prompts read 15–46 GB from NVMe per 6-task run and prefill decays over a long session; available RAM stays under ~0.4 GB.
 - **Cause:** the 11.06 GiB trunk is mmapped and the n-gram table streams lazily, so CPU-side experts page from disk. A higher `-ncmoe` puts more experts on the CPU (in RAM), and `--spec-type draft-mtp` adds memory pressure (2.6× the disk reads). `llama-server` also keeps up to 8 GiB of old prompt state by default (`--cache-ram 8192`); setting it to 0 did not offset `-ncmoe 30`.
 - **Fix / rule:** for long prompts use MTP off at `-ncmoe 28`; use `draft-mtp` only for short prompts. Evidence: [hard-eval.md](experiments/llm-capability/hard-eval.md).
+
+## `bench_hard.py`: never index `TASKS` by position; hidden-test helpers use `_ht_` (2026-12-13)
+Inserting tasks silently broke a self-test check that used `TASKS[4]`; look tasks up by id. Hidden-test
+code is appended after the model's code in one namespace, so helpers named like `_bad` can be overridden by
+a candidate; new suites use the `_ht_` prefix. Result files: v2 default names start `hard_v2_` (plus `_gp`
+with `--grounding-prompt`), and an existing file is not overwritten without `--overwrite`.

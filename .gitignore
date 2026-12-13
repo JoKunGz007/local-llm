@@ -21,3 +21,7 @@ logs/
 
 # Crash-reporter state some tool drops in the repo root
 .sentry-native/
+
+# Agent worktrees and scratch consult notes
+.claude/worktrees/
+.tmp/

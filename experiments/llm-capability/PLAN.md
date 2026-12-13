@@ -169,6 +169,14 @@ Always enable Flash Attention (`-fa on`) and `q8_0` KV cache (`-ctk q8_0 -ctv q8
 ## Active follow-up
 - Lossless BF16 weight & KV-cache evaluation (`q12h`/`Q11B`/`Q12KV` + `AmaFloat` CUDA/Vulkan): tracked in [lossless-formats.md](lossless-formats.md).
 
+## Later (backlog, owner OK per item)
+- **Hard eval v2 baseline:** once v2 lands (more coding, harder Thai, ambiguity + grounding tasks, 28K exact recall), rerun Qwen4 (MTP on, short; off, long), Gemma 4 12B with `budget=512` (its daily-driver mode, `-np 1`) and Qwen3.5-9B; 2–3 repeats on coding so 1-point gaps aren't noise.
+- **Grounding (tool/document over training knowledge):** compare `--grounding-prompt` off vs on per model. If a strict prompt keeps a model grounded, consider a small local RAG/web-lookup setup (search tool + doc folder) for the daily driver; if not, try reasoning-on and quote-the-source answers first. Separate project; don't build before the numbers.
+- **Strata test** (#16/#17) and **Qwen4 vision** (`--mmproj`, #18) after downloads resume and verify.
+- **Upstream `draft-dflash2` + sagittarius-a** drafters (Gemini ranked them ahead of Strata).
+- **LLT power preset:** retest the long tasks on a performance preset while plugged in (owner's click).
+- **QLoRA a 4B** for one narrow task (OCR field extraction), only if prompting keeps failing.
+
 ## Progress
 - 2026-12-09: Plan written; `llama.cpp b13099` (CUDA 12.4) verified on RTX 3070 Laptop GPU (`8,191 MiB` total, driver `546.92`).
 - 2026-12-09: `Qwen3.5-4B-Q4_K_M.gguf` (`2.55 GB`) downloaded and benchmarked (`out/Qwen3.5-4B-Q4_K_M_ngl99.json`): `93.4–98.1` tok/s generation and `3,290–3,725` tok/s prompt eval across `0–8192` depth, peak `4,976 MiB` VRAM. Next: `Qwen3.5-9B-Q4_K_M.gguf` (`5.29 GB`).
@@ -188,3 +196,4 @@ Always enable Flash Attention (`-fa on`) and `q8_0` KV cache (`-ctk q8_0 -ctv q8
 - 2026-12-13: Pushed `a2cfc94`; Gemini Neon reviewed the Qwen4 results (keep `-ncmoe 28` for headroom, not as proven fastest; 15 vs 12 rests on coding + long; promote upstream `draft-dflash2` + sagittarius-a ahead of Strata; grow coding tasks, replace saturated Thai). Ran the hard eval with `--spec-type draft-mtp`: **16/17**, decode ~1.7× on short prompts (acceptance 0.75–0.99), but long-prompt prefill decayed through the run (RAM/mmap pressure suspected, GPU not the limit), so wall time rose 702 → 892 s — see [hard-eval.md](hard-eval.md).
 - 2026-12-13: Long tasks only, MTP off vs on with RAM/disk logged: off 6/6 in 283 s (steady 600–650 tok/s prefill), on 6/6 in 335 s with 2.6× the disk reads and no decode gain; RAM full throughout (median <0.4 GB available). The full-eval prefill decay builds up over a long session. Use `draft-mtp` for short prompts only — see [hard-eval.md](hard-eval.md).
 - 2026-12-13: MTP + `--cache-ram 0` + `-ncmoe 30` on the long tasks: 394 s, 46 GB disk read — worse; more CPU experts means more paging. Gemini Neon on downloads: Strata Compact + PLE-Q4 is enough for the Strata test (queued in `fetchbox` as #16/#17, ~23 GB); skip Qwen3.8-27B (dense, ~6–10 tok/s estimated at IQ3_XXS) and Flash-Next (smallest GGUF ~66 GB); optional `mmproj-F16.gguf` (899 MB) would add vision to Qwen4.
+- 2026-12-13: Long-task tuning batch at 16K (`-ncmoe 24`, `-ub 1024`, tuned MTP): none beat `-ncmoe 28` MTP off by more than ~5 %; tuned MTP was slowest (143 vs 130 s) and used 7.8 GB VRAM — see [hard-eval.md](hard-eval.md). Hard eval v2 merged (30 tasks after expansion: 9 coding, 7 tools, 3 new Thai, 8 long incl. exact recall, 3 grounding; `--grounding-prompt`; reviewed by llm-reviewer and Gemini) — see [hard-eval.md](hard-eval.md) § v2, DECISIONS D-012. Reddit question on forcing retrieval over training knowledge → grounding tasks; backlog in "Later".

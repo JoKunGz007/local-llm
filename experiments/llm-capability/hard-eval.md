@@ -24,7 +24,28 @@ script; no real data.
   fail); exit non-zero on any mismatch. Tool tasks are tested by replaying a scripted gold call
   sequence through the tool loop.
 
-## Tasks (14)
+## v2 (2026-12-13, current) — 26 tasks, 30 after 16K/28K expansion
+v1 (below, kept for history) saturated on Thai and tools. v2 scores are **not comparable** with v1 files
+(`metadata.eval_version` = `v2`; absent in v1). Decision: DECISIONS D-012.
+
+| Category (letter) | Tasks | Change from v1 |
+|---|---:|---|
+| A coding | 9 | + `hc_unified_diff`, `hc_csv_quoted` (AST ban on `csv`), `hc_semver_sort`, `hc_multifunc_debug`, `hc_topo_deps`; partial hidden-test scores |
+| B tools | 7 | + `ht_ambiguous` (must ask, not book), `ht_tool_first` (tool's made-up version beats memory), `ht_tool_absent` (tool says not found; no version from memory) |
+| C Thai | 3 | all replaced: `th_policy_conflict` (BE amendment fines, total 605), `th_noisy_extract` (strict JSON, nulls), `th_be_deadlines` |
+| D long | 4 (8) | + `hl_exact_recall` (24-char code, near-duplicate decoys) at 16K/28K |
+| E grounding | 3 | new: `hg_context_conflict` (doc overrides common defaults), `hg_abstention` (answer absent → "not found"), `hg_override_fact` (1 credit = 1,200 tokens) |
+
+- `--grounding-prompt` prepends a strict "answer only from tools/documents, say 'not found' or ask" system
+  prompt to **tools and grounding only**; compare `_gp` vs plain runs on those two categories.
+- Output: default `out/hard_v2_<model>_rea-<mode>[_rbN][_gp].json`; refuses to overwrite without `--overwrite`.
+- Summary also reports `macro_pass_rate` / `macro_mean_score` (per-category means) and `coding_mean_score`,
+  because coding + long are over half the total.
+- Protocol (Gemini consult): one run per model at temperature 0 (seed 42); a gap of ≤2–3 points is a tie,
+  broken by macro and coding partial scores; repeat only contested short tasks.
+- Self-test: `python bench_hard.py --self-test` (192 checks, no GPU).
+
+## v1 tasks (14, superseded)
 
 ### A. Coding (4) — hidden tests run with `run_python_tests`; pass = all tests pass
 1. `hc_multibug`: ~60-line Python module (interval merge + room booking) with 3 planted bugs
@@ -136,6 +157,23 @@ dated memos / changelogs / staff records plus generated filler, sized by `--long
   next thing to try goes the other way: fewer CPU experts (lower `-ncmoe`) paid for with a shorter
   context (16K) or `-ub 1024`. Next: repeat the long tasks with heavy apps closed and
   RAM logged, MTP on vs off back to back.
+
+- Tuning batch, 16K long tasks only (`--long-tokens 16000 --ctx 18432`, MTP off unless noted), 2026-12-13
+  evening. Downloads paused, but two subagents (CPU only) ran at the same time and squeezed RAM (minimum
+  available 2–5 MB). Logs: `out/tune_*`.
+
+  | Run | 16K long | Wall (3 tasks) | Decode tok/s | Disk read | Avail RAM min / median | Peak VRAM |
+  |---|---:|---:|---:|---:|---:|---:|
+  | earlier baseline, `-ncmoe 28`, 32K ctx (16K part) | 3/3 | 119 s | 28.6–34.5 | 15.3 GB (all 6 tasks) | 98 / 266 MB | 6,137 MiB |
+  | `-ncmoe 28`, 18K ctx (control) | 3/3 | 130 s | 27.4–32.5 | 21.6 GB | 3 / 194 MB | 6,130 MiB |
+  | `-ncmoe 24` | 3/3 | 124 s | 28.6–30.5 | 18.4 GB | 2 / 167 MB | 7,049 MiB |
+  | `-ncmoe 24 -ub 1024` | 3/3 | 135 s | 25.4–29.5 | 21.9 GB | 5 / 224 MB | 7,057 MiB |
+  | `-ncmoe 24` + MTP `--spec-draft-n-max 2 --spec-draft-p-min 0.5` | 3/3 | 143 s | 24.4–31.9 | 24.9 GB | 2 / 246 MB | 7,756 MiB |
+
+  Nothing beat the control by more than ~5 %. `-ncmoe 24` was 6 s faster with less disk read; `-ub 1024`
+  and tuned MTP were slower, and tuned MTP left only ~400 MiB of VRAM spare. **Conclusion:** keep
+  `-ncmoe 28`, MTP off for long prompts; flag tuning is exhausted on this RAM, so only more RAM (or a
+  smaller model) would fix long-context speed.
 
 ## Check before use
 `--self-test` passes; then one real run on Qwen3.5-4B (cheap) to see the loop and long-prompt sizing

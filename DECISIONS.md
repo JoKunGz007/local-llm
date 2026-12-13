@@ -109,3 +109,14 @@ How: Hybrid `on` stays. Before big-context or ceiling runs, `tools/llm-gpu-mode.
 lists, `off` after. dwm/Explorer (~620 MiB of the ~1.6 GB idle use) stay on the dGPU while the external
 monitor is in use. Rejected: testing USB-C video ports wired to the iGPU (owner, 2026-12-13).
 Evidence: GOTCHAS § Desktop apps hold ~1.3 GB; `\GPU Process Memory(*)\Dedicated Usage` counters 2026-12-13.
+
+## D-012 · 2026-12-13 · Hard eval v2 replaces v1; flag tuning for long prompts stops
+Why: v1 Thai (3/3) and tools (4/4) were at ceiling for every model, so model gaps rested on ~3 points of
+coding and long context. Long-prompt flag tuning (`-ncmoe 24/28/30`, `-ub 1024`, tuned MTP, `--cache-ram 0`)
+never beat `-ncmoe 28` MTP off by more than ~5 %; RAM (16 GB) is the limit.
+How: `bench_hard.py` v2 (more coding, new Thai, ambiguity/tool-first/grounding tasks, 28K exact recall,
+`--grounding-prompt` on tools + grounding only). v1 and v2 scores are not comparable (`metadata.eval_version`,
+absent in v1 files). One run per model at temperature 0; a gap of ≤2–3 points is a tie, broken by
+category macro-average and coding partial scores. Long prompts: `-ncmoe 28`, MTP off.
+Evidence: `experiments/llm-capability/hard-eval.md` (tuning table, v2 spec); `.tmp/agy_tuning_evalv2.md`
+(Gemini consult, untracked); llm-reviewer pass on commit `2299d50`.
