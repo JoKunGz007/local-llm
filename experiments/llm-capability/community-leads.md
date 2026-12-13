@@ -82,7 +82,7 @@ T5 and T6 were read later from full URLs the owner sent; Gemini's earlier search
 
 In order. Each one needs the RAM prep from the ceiling-test plan in [lossless-formats.md](lossless-formats.md): `tools/llm-gpu-mode.ps1 on` and closing heavy apps, with the owner's OK.
 
-1. **Baseline:** upstream `b13099` with `Qwen4-35B-A3B-UD-IQ2_XXS`, `--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU --n-cpu-moe N -ctk q4_0 -ctv q4_0`. Record tg/pp at 4K/16K/32K, peak VRAM, free RAM.
+1. **Baseline** (started 2026-12-13: depth-0 probe gives `40.8` tg / `771` pp2048 at `-ncmoe 22`, `7,639 MiB` peak; see [lossless-formats.md](lossless-formats.md)): upstream `b13099` with `Qwen4-35B-A3B-UD-IQ2_XXS`, `--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU --n-cpu-moe N -ctk q4_0 -ctv q4_0`. Record tg/pp at 4K/16K/32K, peak VRAM, free RAM.
 2. **Same plus `--spec-type draft-mtp`** (MTP is embedded): measure acceptance and tg gain (T1 reports 50–65% acceptance).
 3. **Strata on Windows** (installer, Compact pack or our UD file): same depths. This tests whether the 2–3× engine gap in C7 / C23 holds at 15.2 GB RAM.
 4. **Retrieval check:** `bench_niah.py` against each engine's OpenAI endpoint (`--base-url`), dense Q4_0 KV vs BasinKV if an engine offers it (C6 / C17).

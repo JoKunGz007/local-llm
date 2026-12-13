@@ -64,6 +64,16 @@ Follow-up inside [llm-capability](PLAN.md) testing whether lossless BF16 weight 
   JSON: `out/<model>_ngl99_kvq8_0.json`, `out/cap_<model>_rea-off.json`, `out/niah_<model>_kvq8_0_np1_32k.json`.
   **Takeaway:** Bolt E4B edges Gemma 4 E4B on score (`17` vs `16`) and speed (`~8–15%`) for `~440 MiB` more VRAM. Bolt matches `Qwen3.5-9B` / beats it on score (`17` vs `16/18`) at higher speed; `gemma-4-E2B-it-Q4_K_M` ties it on score (`17/18`) at `~1.75×` the speed and `~2.1 GB` less VRAM, so E2B stays the fast pick.
 
+- **`Qwen4-35B-A3B-UD-IQ2_XXS` fit probe (upstream `b13099` CUDA, 2026-12-13):** `llama-bench` at depth `0`, `-fa on -ctk q4_0 -ctv q4_0 -lm mmap -lzm on -ot per_layer_token_embd=CPU`, desktop apps moved to the iGPU (`llm-gpu-mode.ps1 on`, baseline `814–861 MiB`). It runs: the n-gram shard streams lazily from NVMe.
+
+  | `-ncmoe` (expert layers on CPU) | `pp512` | `pp2048` | `tg128` | Peak VRAM |
+  |---:|---:|---:|---:|---:|
+  | 40 (all) | 167.8 | 522.9 | 27.2 | 3,551 MiB |
+  | 30 | 265.2 | 665.5 | 33.6 | 6,211 MiB |
+  | 22 | 324.6 | 770.9 | **40.8** | 7,639 MiB |
+
+  JSON: `out/qwen4-iq2xxs_probe_ncmoe{40,30,22}.json`. `ncmoe 22` leaves ~550 MiB, too little for long-context KV; next is a depth sweep (`4K/16K/32K`) at `ncmoe 24–28` to find the best fit, then `--spec-type draft-mtp`. `pp512` stddev is large (cold mmap pages on the first run).
+
 ## Pending Downloads & Next Benchmarks
 - **Verified & benchmarked:** `#7` `gemma-4-E2B-it-Q4_K_M.gguf` (`2.89 GiB`); `NVIDIA-Nemotron-3.5-Bolt-E4B-UD-Q4_K_XL.gguf` & `gemma-4-E4B-it-Q4_K_M.gguf` (2026-12-13, above).
 - **Downloaded, verified (SHA-256), not yet benchmarked (2026-12-13):**
