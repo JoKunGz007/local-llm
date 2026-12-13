@@ -1,6 +1,6 @@
 # Community leads — Qwen4-35B-A3B on small GPUs (Reddit, Dec 2026)
 
-Claims from four Reddit threads, checked three ways: Claude's reading, a Claude web-research agent (GitHub / Hugging Face pages), and Gemini Neon through `agy` (web search, two rounds until we agreed). Local evidence from this laptop wins over both.
+Claims from six Reddit threads, checked three ways: Claude's reading, a Claude web-research agent (GitHub / Hugging Face pages), and Gemini Neon through `agy` (web search, three rounds until we agreed). Local evidence from this laptop wins over both.
 
 **Verdicts:** **VERIFIED** (primary source or local check agrees) · **UNVERIFIED** (single source, can't check by reading) · **CORRECTED** (claim wrong or misleading as stated) · **TEST** (only a run on this laptop settles it; see the queue at the bottom).
 
@@ -12,8 +12,10 @@ Claims from four Reddit threads, checked three ways: Claude's reading, a Claude 
 | T2 | Guide: Qwen4-35B-A3B up to 195 tok/s on RTX 3060 12 GB + 16 GB RAM | RTX 3060 12 GB, 16 GB single-channel DDR4, Linux | [r/LocalLLaMA 1yi5so0](https://www.reddit.com/r/LocalLLaMA/comments/1yi5so0/) |
 | T3 | Strata ported to GTX 1080 Ti (sm_61), Qwen4-35B IQ4_XS ~82 tok/s, 256K ctx | GTX 1080 Ti 11 GB, 32 GB RAM | [r/LocalLLaMA 1yguc6l](https://www.reddit.com/r/LocalLLaMA/comments/1yguc6l/) |
 | T4 | Qwen3.8 Flash-Next still beats Qwen4-35B-A3B on hard tasks, 693 runs | RTX 5080 16 GB, 128 GB RAM, Linux | [r/Qwen_AI 1yiph7a](https://www.reddit.com/r/Qwen_AI/comments/1yiph7a/) (crosspost of the r/LocalLLM post) |
+| T5 | Are my expectations high or am I an idiot? (local Qwen vs Codex for coding) | M1 Max 64 GB, LM Studio | [r/LocalLLM 1yh0hvj](https://www.reddit.com/r/LocalLLM/comments/1yh0hvj/) |
+| T6 | Best way to force a model not to use weight knowledge (fetch it outside)? | mini PC, 35B-A3B / QFN / 4B models | [r/LocalLLaMA 1yfwq2k](https://www.reddit.com/r/LocalLLaMA/comments/1yfwq2k/) |
 
-Not read: two share links the owner sent could not be resolved to a post ID (r/LocalLLM "Are my expectations high or am I an idiot?", r/LocalLLaMA "Best way to force to not use weight knowledge…"). Only search-snippet summaries exist for them; see the end.
+T5 and T6 were read later from full URLs the owner sent; Gemini's earlier search-snippet summaries of them caught the gist but missed most specifics.
 
 ## What matters for this laptop (8 GB VRAM, 15.2 GB RAM, Windows)
 
@@ -27,7 +29,9 @@ Not read: two share links the owner sent could not be resolved to a post ID (r/L
 5. **`--lazy-mode on` needs mmap** (VERIFIED, local help). T2's `--load-mode none --lazy-mode on` contradicts this on upstream; it may only work in the Betelgeuse fork. Keep our plan's `--load-mode mmap --lazy-mode on`. Note: `bench_cap.py` / `bench_niah.py` default to `--load-mode none` when `--ngl >= 99`, so pass `--load-mode mmap` for Qwen4.
 6. **Be careful with sparse KV (BasinKV) for coding.** A T2 commenter at 120K populated context: GPU-resident Q4_0 KV gave 1,881 pp / 30.7 tg and passed needle retrieval; BasinKV gave 1,414 / 21.3 and **failed** (UNVERIFIED, single report). T1's OP checked BasinKV with one 170K hidden-detail test only. BasinKV itself is real ([zellige-ai/basinkv](https://github.com/zellige-ai/basinkv): bounded-VRAM sparse KV with host int8/wht-int4 compression; its benchmark numbers are self-reported). Our `bench_niah.py` can settle it (TEST).
 7. **Windows takes VRAM.** A T2 commenter said Windows takes ~2 GB VRAM vs ~0.4–1 GB for a Linux desktop. VERIFIED here: ~620 MiB dwm/Explorer + ~800 MiB apps, ~6,344 MiB free with desktop apps open (see `GOTCHAS.md`, D-011).
-8. **Halve headline speeds.** T2's 195 t/s title is a DFlash2 speculative peak on coding; the same OP reports ordinary decode 63–69 t/s and ~75 t/s average on real agent work. Commenters: typical 70–90 t/s; a 3090 "should do ~280" but sees 150–180 on Strata.
+8. **Swift-Qwen4-35B-A3B: same model, about half the thinking tokens** (VERIFIED it exists: [ukisai/Swift-Qwen4-35B-A3B](https://huggingface.co/ukisai/Swift-Qwen4-35B-A3B); its claims of 54% fewer thinking tokens and higher scores than the base model are self-reported). Thinking time is the slow part on this laptop, so it's worth testing if GGUF quants appear (not checked).
+9. **Make lookups mandatory in code, not just in the prompt** (T6, UNVERIFIED practice, agreed by most replies): for small models, run the search/RAG step before the model sees the question, check quoted support against the retrieved text, reject answers with an empty tool log, and allow a "not in the sources" answer. Fits our `bench_cap.py` tool tasks if we ever add a grounding test.
+10. **Halve headline speeds.** T2's 195 t/s title is a DFlash2 speculative peak on coding; the same OP reports ordinary decode 63–69 t/s and ~75 t/s average on real agent work. Commenters: typical 70–90 t/s; a 3090 "should do ~280" but sees 150–180 on Strata.
 
 ## Claim table
 
@@ -64,6 +68,16 @@ Not read: two share links the owner sent could not be resolved to a post ID (r/L
 | C29 | Size mismatch (Flash-Next 125B-A6B + ~51B n-gram vs 35B-A3B + ~20B n-gram); a 2–3 pass review loop on Qwen4 matches one Flash-Next pass; Qwen's model card shows the same ordering (T4 comments) | Sizes VERIFIED ([Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B): 35B total, 3B active, 20B n-gram embedding, 2B MTP, 40 layers, 256 experts). The model-card ordering sub-claim is UNVERIFIED (neither checker found a Flash-Next comparison). Review loop: UNVERIFIED |
 | C30 | Flash-Next IQ3_XXS ~50 tok/s on a 48 GB M4 Pro with the "Splash" streaming backend; ~70% of experts resident gives a ~99.5% decode hit rate (T4 comment) | Splash exists (Gemini, search only); the numbers are UNVERIFIED. Mac-only, not relevant |
 
+| C31 | 32K context is too small for agentic coding; use 128K–256K with 8-bit KV; compact with the main model, not a 4B (T5 comments) | UNVERIFIED advice. 128K+ won't fit in ~6.3 GB free VRAM here without Q4_0 KV or host KV |
+| C32 | On M1/M2 use the [paperniuk/splash](https://github.com/paperniuk/splash) fork; oMLX + Splash + DFlash for Qwen4-35B (T5 comments) | VERIFIED the repo exists (M1 focus not confirmed). Mac only |
+| C33 | [mlx-community/Qwen4-35B-A3B-oQ4e-mtp](https://huggingface.co/mlx-community/Qwen4-35B-A3B-oQ4e-mtp) with MTP and "Activate FP16" in oMLX (T5 comment) | VERIFIED the repo exists; the toggle isn't checked. Mac only |
+| C34 | A "Swift" Qwen4-35B-A3B variant reasons less; run it at xhigh effort (T5 comment) | VERIFIED (point 8); its gains are self-reported |
+| C35 | Qwen4-35B MLX in LM Studio looped on tool calls after ~20 min; GGUF steadier than MLX (T5 OP) | UNVERIFIED anecdote |
+| C36 | A system-prompt line saying a lot of time has passed since training, and to use web_search for versions and APIs, works well on late-2026 models (T6, top comment) | UNVERIFIED (no controlled test) |
+| C37 | 4B models still skip lookups and invent real-looking URLs; reject replies with an empty tool log (T6 comment) | UNVERIFIED |
+| C38 | Pre-fetch search/RAG in code; require a supporting quote per claim and reject quotes missing from the retrieved text; allow "not in the sources" (T6 comment) | UNVERIFIED pattern (point 9) |
+| C39 | A prompt alone can't force tool use; enforce it with hooks or programmatic gates (T6 comments) | UNVERIFIED; most replies agree |
+
 ## Test queue (run on this laptop)
 
 In order. Each one needs the RAM prep from the ceiling-test plan in [lossless-formats.md](lossless-formats.md): `tools/llm-gpu-mode.ps1 on` and closing heavy apps, with the owner's OK.
@@ -72,11 +86,7 @@ In order. Each one needs the RAM prep from the ceiling-test plan in [lossless-fo
 2. **Same plus `--spec-type draft-mtp`** (MTP is embedded): measure acceptance and tg gain (T1 reports 50–65% acceptance).
 3. **Strata on Windows** (installer, Compact pack or our UD file): same depths. This tests whether the 2–3× engine gap in C7 / C23 holds at 15.2 GB RAM.
 4. **Retrieval check:** `bench_niah.py` against each engine's OpenAI endpoint (`--base-url`), dense Q4_0 KV vs BasinKV if an engine offers it (C6 / C17).
-5. Optional: Betelgeuse + `sagittarius-a` DFlash2 drafter (C10 / C12); first check whether upstream `draft-dflash2` loads that drafter.
+5. If GGUF quants of Swift-Qwen4-35B-A3B appear: same baseline, comparing thinking tokens and wall time per `bench_cap.py` task (C34).
+6. Optional: Betelgeuse + `sagittarius-a` DFlash2 drafter (C10 / C12); first check whether upstream `draft-dflash2` loads that drafter.
 
 Skip: Basalt / NVFP4 (Blackwell only), Pascal patches, Flash-Next (125B; too big for 15.2 GB RAM even when streamed), 512K–600K context profiles.
-
-## Unverified leads (search snippets only, threads not read)
-
-- "Best way to force to not use weight knowledge…": per Gemini's search summary, replies suggest telling the model in the system prompt that time has passed since its training, and making the web-search / RAG tool call mandatory rather than relying on "don't use your memory".
-- "Are my expectations high or am I an idiot?": an M1 Max 64 GB user found local Qwen (3.8-27B + 3-4B through Hermes) much worse than Codex for coding. No technical claims to check.
