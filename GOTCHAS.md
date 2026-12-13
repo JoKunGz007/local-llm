@@ -114,3 +114,20 @@ is. If a GPU run ever disagrees with CPU, upgrade that one package first. The in
   the Claude app's shell sees a private copy of HKCU, so writes from there don't reach other apps.
 - **Check:** `tools/llm-gpu-mode.ps1 status` (VRAM used + apps still on the dGPU). Not yet measured: how much VRAM a
   full restart actually frees.
+
+## Python scripts crash printing non-ASCII to the console
+- **Symptom:** `UnicodeEncodeError: 'charmap' codec can't encode character '\xb1'` (or `≠`) at a `print`; the
+  traceback goes through `encodings\cp874.py`. Seen in `bench_hw.py` on its `±` table column (2026-12-13).
+- **Cause:** the console code page is Thai `cp874`. `python -I` ignores `PYTHONIOENCODING`, so setting it doesn't help.
+- **Avoid:** in scripts that print tables, call `sys.stdout.reconfigure(encoding="utf-8", errors="replace")` first
+  (done in `bench_hw.py`); in one-liners, do the same. Write JSON before printing so a crash loses nothing.
+- **Check:** `python -I -c "print('±')"` fails; with the reconfigure line it prints.
+
+## `--lazy-mode on` needs mmap; `--load-mode none` breaks it
+- **Symptom:** a Qwen4-35B-A3B command copied from a guide (`--load-mode none --lazy-mode on`) loads the n-gram table
+  into RAM instead of streaming it, and 15.2 GB RAM runs out.
+- **Cause:** upstream `llama-server` (`b13099`) help: lazy mode "requires mmap"; `none` is "no special loading mode".
+  The guide (T2 in `experiments/llm-capability/community-leads.md`) used the Betelgeuse fork.
+- **Avoid:** use `--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU`. `bench_cap.py` / `bench_niah.py`
+  default to `--load-mode none` at `--ngl >= 99`, so pass `--load-mode mmap` for MoE + n-gram models.
+- **Check:** `bin/llama-cpp/llama-server.exe --help | grep -A4 lazy-mode`.

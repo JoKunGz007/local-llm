@@ -51,8 +51,20 @@ Follow-up inside [llm-capability](PLAN.md) testing whether lossless BF16 weight 
   - `bench_niah.py` (`--ctx 32768 --np 1 --batch 512`, [json](out/niah_gemma-4-E2B-it-Q4_K_M_kvq8_0_np1_32k.json)): **9/9 PASS** (`43.7 s` wall) across `8,122–8,124` (`6,171.0–7,458.5 tok/s` pp), `16,364` (`5,305.0–5,417.0 tok/s` pp), and `31,484` tokens (`3,525.3–3,536.8 tok/s` pp).
   - **Takeaway vs `AmaFloat` (`model.amaf` `6.40 GiB`):** `Q4_K_M` uses `~1.0–1.6 GiB` less peak VRAM (`3,789` vs `4,827–5,376 MiB`), decodes `~1.6×` faster (`120.7` vs `73.4 tok/s`), prefills `~4.5×` faster at `31.5K` (`3,525–3,537` vs `791–793 tok/s`), supports full tool calling (`5/5`), and scores higher (`13/14` vs `12/14` non-tool).
 
+- **E4B pair on CUDA `b13099` (same flags as the E2B baseline: `-ngl 99 -fa on -ctk q8_0 -ctv q8_0`, `--np 1 --batch 512`, `reasoning off`, 2026-12-13):**
+
+  | | `NVIDIA-Nemotron-3.5-Bolt-E4B-UD-Q4_K_XL` (`4.71 GiB`) | `gemma-4-E4B-it-Q4_K_M` (`4.64 GiB`) |
+  |---|---|---|
+  | `bench_cap.py` v2 | **17/18** (`coding 4/5`, tools `5/5`, reasoning `4/4`, Thai `4/4`; miss `code_parse_cron`), `68.6 tok/s` avg, `73.6 s` | 16/18 (`coding 4/5`, Thai `3/4`; misses `code_parse_cron`, `thai_en_mixed` answered with no Thai), `63.6 tok/s` avg, `84.4 s` |
+  | `bench_hw.py` `tg128` @ `0/4K/8K/16K/32K` | `77.9 / 71.4 / 67.0 / 58.8 / 49.2` | `67.6 / 62.8 / 59.4 / 53.6 / 45.0` |
+  | `bench_hw.py` `pp512` @ same depths | `5,437 / 3,923 / 3,086 / 2,213 / 1,384` | `5,405 / 3,652 / 2,632 / 1,921 / 1,236` |
+  | Peak VRAM (`bench_hw.py`, `32K` depth) | `5,889 MiB` | `5,451 MiB` |
+  | `bench_niah.py` `32K` | 9/9 (`1,977–3,670 tok/s` pp) | 9/9 (`1,957–3,267 tok/s` pp) |
+
+  JSON: `out/<model>_ngl99_kvq8_0.json`, `out/cap_<model>_rea-off.json`, `out/niah_<model>_kvq8_0_np1_32k.json`.
+  **Takeaway:** Bolt E4B edges Gemma 4 E4B on score (`17` vs `16`) and speed (`~8–15%`) for `~440 MiB` more VRAM. Bolt matches `Qwen3.5-9B` / beats it on score (`17` vs `16/18`) at higher speed; `gemma-4-E2B-it-Q4_K_M` ties it on score (`17/18`) at `~1.75×` the speed and `~2.1 GB` less VRAM, so E2B stays the fast pick.
+
 ## Pending Downloads & Next Benchmarks
-- **Verified & benchmarked:** `#7` `gemma-4-E2B-it-Q4_K_M.gguf` (`2.89 GiB`).
+- **Verified & benchmarked:** `#7` `gemma-4-E2B-it-Q4_K_M.gguf` (`2.89 GiB`); `NVIDIA-Nemotron-3.5-Bolt-E4B-UD-Q4_K_XL.gguf` & `gemma-4-E4B-it-Q4_K_M.gguf` (2026-12-13, above).
 - **Downloaded, verified (SHA-256), not yet benchmarked (2026-12-13):**
-  - `NVIDIA-Nemotron-3.5-Bolt-E4B-UD-Q4_K_XL.gguf` (`4.71 GiB`) & `gemma-4-E4B-it-Q4_K_M.gguf` (`4.64 GiB`) — Bolt E4B vs Gemma 4 E4B on CUDA `b13099`.
-  - `Qwen4-35B-A3B-UD-IQ2_XXS` (`11.06 GiB` + `10.73 GiB`, two parts) — MoE + NVMe-streamed engram ceiling test (`--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU -ncmoe ... -ctk q4_0 -ctv q4_0`, closing heavy desktop apps first and running `tools/llm-gpu-mode.ps1 on`; pre-flighted `bin/llama-cpp/llama-server.exe` `b13099` and confirmed `-lm/--load-mode`, `-lzm/--lazy-mode`, `-ot/--override-tensor`, and `-ncmoe/--n-cpu-moe` are all supported).
+  - `Qwen4-35B-A3B-UD-IQ2_XXS` (`11.06 GiB` + `10.73 GiB`, two parts) — MoE + NVMe-streamed engram ceiling test (`--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU -ncmoe ... -ctk q4_0 -ctv q4_0`, closing heavy desktop apps first and running `tools/llm-gpu-mode.ps1 on`; pre-flighted `bin/llama-cpp/llama-server.exe` `b13099` and confirmed `-lm/--load-mode`, `-lzm/--lazy-mode`, `-ot/--override-tensor`, and `-ncmoe/--n-cpu-moe` are all supported). Community setups, engine options (Strata / PolyStrata / Betelgeuse run on Windows) and a test queue: [community-leads.md](community-leads.md).

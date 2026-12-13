@@ -1,0 +1,82 @@
+# Community leads — Qwen4-35B-A3B on small GPUs (Reddit, Dec 2026)
+
+Claims from four Reddit threads, checked three ways: Claude's reading, a Claude web-research agent (GitHub / Hugging Face pages), and Gemini Neon through `agy` (web search, two rounds until we agreed). Local evidence from this laptop wins over both.
+
+**Verdicts:** **VERIFIED** (primary source or local check agrees) · **UNVERIFIED** (single source, can't check by reading) · **CORRECTED** (claim wrong or misleading as stated) · **TEST** (only a run on this laptop settles it; see the queue at the bottom).
+
+## Sources
+
+| ID | Thread | Hardware | Post |
+|---|---|---|---|
+| T1 | Qwen4 35B setup for 8 GB VRAM + 32 GB RAM, ~50–60 t/s at 171K+ ctx | RTX 5060 Mobile 8 GB, 32 GB DDR5, Linux | [r/LocalLLaMA 1ygf86y](https://www.reddit.com/r/LocalLLaMA/comments/1ygf86y/) |
+| T2 | Guide: Qwen4-35B-A3B up to 195 tok/s on RTX 3060 12 GB + 16 GB RAM | RTX 3060 12 GB, 16 GB single-channel DDR4, Linux | [r/LocalLLaMA 1yi5so0](https://www.reddit.com/r/LocalLLaMA/comments/1yi5so0/) |
+| T3 | Strata ported to GTX 1080 Ti (sm_61), Qwen4-35B IQ4_XS ~82 tok/s, 256K ctx | GTX 1080 Ti 11 GB, 32 GB RAM | [r/LocalLLaMA 1yguc6l](https://www.reddit.com/r/LocalLLaMA/comments/1yguc6l/) |
+| T4 | Qwen3.8 Flash-Next still beats Qwen4-35B-A3B on hard tasks, 693 runs | RTX 5080 16 GB, 128 GB RAM, Linux | [r/Qwen_AI 1yiph7a](https://www.reddit.com/r/Qwen_AI/comments/1yiph7a/) (crosspost of the r/LocalLLM post) |
+
+Not read: two share links the owner sent could not be resolved to a post ID (r/LocalLLM "Are my expectations high or am I an idiot?", r/LocalLLaMA "Best way to force to not use weight knowledge…"). Only search-snippet summaries exist for them; see the end.
+
+## What matters for this laptop (8 GB VRAM, 15.2 GB RAM, Windows)
+
+1. **The ceiling test is realistic, and other engines may do much better than stock llama.cpp.** A desktop RTX 3070 8 GB (+32 GB DDR4) reproduced T1's setup at **1,200–1,300 t/s prefill, 45–55 t/s decode (prose), ~95 t/s (code)** at 100K ctx (T1 comment, UNVERIFIED). Our RAM is half that, so expect less. T3 measured stock llama.cpp at ~31–33 t/s vs ~82 t/s for Strata on the same 1080 Ti (OP admits test lengths differed).
+2. **Strata, PolyStrata and Betelgeuse all run natively on Windows** (VERIFIED):
+   - Strata: [niko1221/strata](https://github.com/niko1221/strata) ships `Strata-0.2.28-windows-x64-setup.exe`; README says every Qwen4-35B pack starts on a 6 GiB card. Packs: Compact 11.49 GB (12 GiB card), Balanced 22.64 GB, Ultra 28.08 GB; also runs Unsloth UD-Q4_K_XL / UD-IQ4_XS / UD-IQ3_XXS. Official support is RTX 20–50 (Pascal only through community patches).
+   - PolyStrata: [simplexai-labs/PolyStrata](https://github.com/simplexai-labs/PolyStrata), one-click Windows/Linux install (`START-HERE.bat`), OpenAI/Anthropic API on localhost.
+   - Betelgeuse: [Betelgeuse-AI/Betelgeuse](https://github.com/betelgeuse-ai/betelgeuse), llama.cpp fork (`bel-server`), Windows CUDA 12/13 packages (GGUF only). README warns that not every upstream llama.cpp model is supported.
+3. **Our `UD-IQ2_XXS` download is the right shape.** Unsloth splits each Qwen4 quant into trunk + MTP head, then the n-gram ("engram") table. Our two files (11.06 GiB + 10.73 GiB ≈ 11.9 + 11.5 GB) match Unsloth's 11.5 GB IQ4_NL table (VERIFIED, [Unsloth docs](https://unsloth.ai/docs/models/qwen4.md)). Unsloth aims UD-IQ2_XXS at 12 GB RAM+VRAM. MTP is embedded in all quants.
+4. **Upstream llama.cpp `b13099` already has most of the speed tricks** (VERIFIED from our local `llama-server --help`): `--spec-type` includes `draft-mtp` and `draft-dflash2`; `--cache-ram` is upstream (prompt cache; T2 comment: returning to an 11K conversation went from ~6.2 s to <0.9 s). The web-research agent thought upstream had only DFlash v1, and Gemini thought DFlash2 was Betelgeuse-only; both corrected by our binary. The `sagittarius-a` DFlash2 drafter's card names `bel-server`; whether upstream loads it is TEST.
+5. **`--lazy-mode on` needs mmap** (VERIFIED, local help). T2's `--load-mode none --lazy-mode on` contradicts this on upstream; it may only work in the Betelgeuse fork. Keep our plan's `--load-mode mmap --lazy-mode on`. Note: `bench_cap.py` / `bench_niah.py` default to `--load-mode none` when `--ngl >= 99`, so pass `--load-mode mmap` for Qwen4.
+6. **Be careful with sparse KV (BasinKV) for coding.** A T2 commenter at 120K populated context: GPU-resident Q4_0 KV gave 1,881 pp / 30.7 tg and passed needle retrieval; BasinKV gave 1,414 / 21.3 and **failed** (UNVERIFIED, single report). T1's OP checked BasinKV with one 170K hidden-detail test only. BasinKV itself is real ([zellige-ai/basinkv](https://github.com/zellige-ai/basinkv): bounded-VRAM sparse KV with host int8/wht-int4 compression; its benchmark numbers are self-reported). Our `bench_niah.py` can settle it (TEST).
+7. **Windows takes VRAM.** A T2 commenter said Windows takes ~2 GB VRAM vs ~0.4–1 GB for a Linux desktop. VERIFIED here: ~620 MiB dwm/Explorer + ~800 MiB apps, ~6,344 MiB free with desktop apps open (see `GOTCHAS.md`, D-011).
+8. **Halve headline speeds.** T2's 195 t/s title is a DFlash2 speculative peak on coding; the same OP reports ordinary decode 63–69 t/s and ~75 t/s average on real agent work. Commenters: typical 70–90 t/s; a 3090 "should do ~280" but sees 150–180 on Strata.
+
+## Claim table
+
+| # | Claim (source) | Verdict |
+|---|---|---|
+| C1 | Qwen4-35B-A3B GSQ-RCO IQ3_XXS by ISTA-DASLab, BF16 n-gram table, Q8_0 mmproj, embedded MTP (T1) | VERIFIED: [ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF](https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF) has IQ2_S, Q2_K_XL, IQ3_XXS (15.54 GB), IQ3_S (16.61 GB); n-gram table 40.96 GB BF16 / 21.76 GB Q8_0, kept in system RAM with the 1.02 GB token embedding. No IQ2_XXS. Card says it needs llama.cpp PR #33626 |
+| C2 | Engine PolyStrata 0.2.20-poly.12, 262,144 ctx (T1) | VERIFIED (engine exists, Windows + Linux); exact build not checked |
+| C3 | 64 t/s decode @4K, 78.7 @16K; 1,182 / 1,356 prefill; 171K prompt at 588 pp / 68.9 tg; MTP acceptance 50–65% (T1) | TEST (hardware-specific) |
+| C4 | IQ3_S with the same flags halves decode to 25–35 t/s; the extra ~1 GB tips 8 GB VRAM over (T1) | TEST |
+| C5 | Flags `--basinkv --basinkv-index sphere --basinkv-kv-quant wht_int4 --vram-pool --tail-skip 4 --defer-rank 4 --ram-experts-mib 6800`; BasinKV may lower context quality (T1) | VERIFIED that BasinKV and wht_int4 exist; quality is TEST (see 6 above) |
+| C6 | Sparse KV + IQ3_XXS hurts exact symbol and diff recall ~80K back (T1 comment) | UNVERIFIED, plausible |
+| C7 | Desktop RTX 3070 8 GB + 32 GB DDR4 reproduced T1: 1,200–1,300 pp, 45–55 tg prose, ~95 tg code (T1 comment) | UNVERIFIED; closest match to this laptop |
+| C8 | Basalt + NVFP4 is better on RTX 50; T1 OP got 7 t/s with it (T1 comment) | VERIFIED that Basalt is a Blackwell/NVFP4 Strata fork; skip on Ampere |
+| C9 | Betelgeuse: OP's own llama.cpp fork with phase-aware expert cache, DFlash2, host-backed KV (T2) | VERIFIED (OP discloses authorship; post flagged AI-written by a bot) |
+| C10 | UD-IQ4_XS vs GSQ IQ3_XXS: pp@16K 2,312 / 2,325; decode 63.3 / 69.1; speculative 104.7 / 149.1; coding peak 151.5 / 195.3 (T2) | VERIFIED that the drafter's HF card repeats the same numbers (same author); speed on our laptop is TEST |
+| C11 | Prefer Unsloth UD-IQ4_XS; GSQ IQ3 decodes only ~12% faster (slower unpacking); GSQ bug above 32K populated context on the host-KV path (T2) | VERIFIED that the repos exist; the rest is UNVERIFIED |
+| C12 | `sagittarius-a` MXFP4 DFlash2 drafter, ~276 MiB VRAM total (T2) | VERIFIED: [Betelgeuse-AI/sagittarius-a](https://huggingface.co/Betelgeuse-AI/sagittarius-a), 5-block drafter, 212 MB file; 276 MiB includes draft KV and compute reserve |
+| C13 | Short-context flags: `--load-mode none --lazy-mode on --n-cpu-moe 25 -ot '…per_layer_token_embd\.weight=CPU' -ctk q4_0 -ctv q4_0` plus fork-only `--ple --moe-cache-mib --prefill-ubatch` (T2) | CORRECTED: `draft-dflash2` is upstream too (point 4); `none` + lazy contradicts upstream (point 5) |
+| C14 | 512K profile puts historical KV in host RAM as NVFP4; allocated ≠ populated; UD tested populated only to 64K (T2) | UNVERIFIED; OP's own caveat |
+| C15 | Releasing expert cache during prefill for layer streaming: 8K pp went 500–600 → ~2,033 t/s (T2) | UNVERIFIED, plausible |
+| C16 | Strata grouped kernel faster at 1 token per expert (71 vs 103 µs), much slower at 2,048 (26 vs 3.3 µs) (T2) | UNVERIFIED; microbenchmark, as OP says |
+| C17 | Q4_0 GPU KV beat host NVFP4 KV at 120K and passed needle retrieval; BasinKV failed it; sequential DFlash2 matched greedy decode exactly, batched verify diverged; `--cache-ram 4096` speeds returning turns (T2 comment) | Batched ≠ sequential: VERIFIED (drafter card). `--cache-ram` upstream: VERIFIED. Retrieval: TEST |
+| C18 | ISTA quant fell into endless thinking loops near 600K ctx; UD Q6 fixed it (T2 comment) | UNVERIFIED; beyond our RAM anyway |
+| C19 | Title speed is a peak; typical 70–90 t/s (T2 comments) | VERIFIED: the OP confirms ordinary decode is 63–69 |
+| C20 | Windows uses ~2 GB VRAM (T2 comment) | VERIFIED here: ~1.4–1.8 GB |
+| C21 | Strata sm_61 patch pack, from a P100 (sm_60) port (T3) | VERIFIED: [7mz4-dev/sm_61-Strata-Special-Kernels](https://github.com/7mz4-dev/sm_61-Strata-Special-Kernels), [zzzprojectpage/P100-Strata-Special-Kernels](https://github.com/zzzprojectpage/P100-Strata-Special-Kernels). Not relevant to sm_86 |
+| C22 | Weights mostly on NVMe, hot experts in VRAM, 11 GB PLE table on NVMe; 232K prompt proven (T3) | VERIFIED as Strata's design (VRAM / RAM / NVMe tiers); the 232K run is the OP's own |
+| C23 | 81.6 t/s decode at 91K with ~76% draft acceptance vs llama.cpp ~31–33 t/s (T3) | UNVERIFIED; unequal tests, OP's admission |
+| C24 | CUDA 13 drops Pascal; use CUDA 12.8 + driver ≥ 570.26 (T3) | VERIFIED: [CUDA 13.0 release notes](https://docs.nvidia.com/cuda/archive/13.0.0/cuda-toolkit-release-notes/index.html) remove offline compilation for Maxwell / Pascal / Volta. Driver minimum not checked |
+| C25 | Strata on P40 24 GB: ~60–70 tg, 800 pp, IQ4_XS + 500K ctx + MTP; docker `ghcr.io/niko1221/strata:0.2.27-cuda12` (T3 comment) | Docker images VERIFIED ([DOCKER.md](https://github.com/Niko1221/Strata/blob/main/docs/DOCKER.md)); that exact tag not seen |
+| C26 | "There is a Basalt fork for RTX 40s" (T3 OP reply) | VERIFIED: base Basalt targets RTX 50; [basalt-RTX40](https://github.com/FahadAlAlawi/basalt-RTX40) is a separate fork |
+| C27 | 77 own tasks (German prompts) × 3 runs, code-checked, no LLM judge (T4) | UNVERIFIED; private suite |
+| C28 | All tasks: Flash-Next DQ8 230/231, Qwen4 ExpQ8 220/231, Qwen4 NVFP4 216/231; hard agent pack 24 / 21 / 19 (first try 17 / 6 / 8); 95 / 191 / 365 tok/s (T4) | UNVERIFIED; the ordering is plausible (much bigger model) |
+| C29 | Size mismatch (Flash-Next 125B-A6B + ~51B n-gram vs 35B-A3B + ~20B n-gram); a 2–3 pass review loop on Qwen4 matches one Flash-Next pass; Qwen's model card shows the same ordering (T4 comments) | Sizes VERIFIED ([Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B): 35B total, 3B active, 20B n-gram embedding, 2B MTP, 40 layers, 256 experts). The model-card ordering sub-claim is UNVERIFIED (neither checker found a Flash-Next comparison). Review loop: UNVERIFIED |
+| C30 | Flash-Next IQ3_XXS ~50 tok/s on a 48 GB M4 Pro with the "Splash" streaming backend; ~70% of experts resident gives a ~99.5% decode hit rate (T4 comment) | Splash exists (Gemini, search only); the numbers are UNVERIFIED. Mac-only, not relevant |
+
+## Test queue (run on this laptop)
+
+In order. Each one needs the RAM prep from the ceiling-test plan in [lossless-formats.md](lossless-formats.md): `tools/llm-gpu-mode.ps1 on` and closing heavy apps, with the owner's OK.
+
+1. **Baseline:** upstream `b13099` with `Qwen4-35B-A3B-UD-IQ2_XXS`, `--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU --n-cpu-moe N -ctk q4_0 -ctv q4_0`. Record tg/pp at 4K/16K/32K, peak VRAM, free RAM.
+2. **Same plus `--spec-type draft-mtp`** (MTP is embedded): measure acceptance and tg gain (T1 reports 50–65% acceptance).
+3. **Strata on Windows** (installer, Compact pack or our UD file): same depths. This tests whether the 2–3× engine gap in C7 / C23 holds at 15.2 GB RAM.
+4. **Retrieval check:** `bench_niah.py` against each engine's OpenAI endpoint (`--base-url`), dense Q4_0 KV vs BasinKV if an engine offers it (C6 / C17).
+5. Optional: Betelgeuse + `sagittarius-a` DFlash2 drafter (C10 / C12); first check whether upstream `draft-dflash2` loads that drafter.
+
+Skip: Basalt / NVFP4 (Blackwell only), Pascal patches, Flash-Next (125B; too big for 15.2 GB RAM even when streamed), 512K–600K context profiles.
+
+## Unverified leads (search snippets only, threads not read)
+
+- "Best way to force to not use weight knowledge…": per Gemini's search summary, replies suggest telling the model in the system prompt that time has passed since its training, and making the web-search / RAG tool call mandatory rather than relying on "don't use your memory".
+- "Are my expectations high or am I an idiot?": an M1 Max 64 GB user found local Qwen (3.8-27B + 3-4B through Hermes) much worse than Codex for coding. No technical claims to check.

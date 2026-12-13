@@ -83,6 +83,8 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> int:
+    # Console code page (cp874 on this machine) cannot print "\u00b1"; JSON is saved before the table.
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     args = parse_args()
 
     if not args.bench.is_file():
