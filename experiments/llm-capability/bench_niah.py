@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 import re
 import subprocess
 import sys
@@ -126,6 +127,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--np", type=int, default=1, help="Parallel slot count for -np (default: 1).")
     parser.add_argument("--batch", type=int, default=512, help="Batch size for -b and -ub (default: 512).")
     parser.add_argument("--load-mode", default=None, help="Model loading mode for -lm (default: none when --ngl >= 99, else auto).")
+    parser.add_argument("--extra-args", default="", help="Extra flags passed through to the llama.cpp binary, as one quoted string (e.g. \"-ot per_layer_token_embd=CPU -ncmoe 30 -lzm on\").")
     parser.add_argument("--server", type=Path, default=LLAMA_SERVER, help="Path to llama-server.exe.")
     parser.add_argument("--device", default=None, help="Optional -dev device filter (e.g. Vulkan0).")
     parser.add_argument("--base-url", default=None, help="External server base URL (skips spawning).")
@@ -226,6 +228,8 @@ def main() -> int:
                 cmd.extend(["-b", str(args.batch), "-ub", str(args.batch)])
             if args.device:
                 cmd.extend(["-dev", args.device])
+            if args.extra_args:
+                cmd.extend(shlex.split(args.extra_args, posix=False))
             log_file = log_path.open("w", encoding="utf-8", errors="replace")
             proc = subprocess.Popen(cmd, stdout=log_file, stderr=subprocess.STDOUT, text=True)
             wait_for_health(base_url, timeout_s=90.0)

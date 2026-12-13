@@ -31,7 +31,9 @@ $Skip = @(
     'TextInputHost.exe', 'ApplicationFrameHost.exe', 'ShellHost.exe', 'SearchHost.exe',
     'CrossDeviceResume.exe', 'SystemSettings.exe', 'LockApp.exe',
     'llama-server.exe', 'llama-bench.exe', 'llama-cli.exe', 'amafloat-serve.exe', 'amafloat-run.exe',
-    'python.exe', 'pythonw.exe'
+    'python.exe', 'pythonw.exe',
+    # Claude desktop: owner's rule, never moved or restarted (restarting it ends open sessions).
+    'claude.exe'
 )
 
 function Get-DgpuApps {

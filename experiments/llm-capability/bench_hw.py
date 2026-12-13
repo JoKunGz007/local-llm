@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 import subprocess
 import sys
 import threading
@@ -73,6 +74,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--bench", type=Path, default=LLAMA_BENCH, help="Path to llama-bench.exe.")
     parser.add_argument("--device", default=None, help="Optional -dev device filter (e.g. Vulkan0).")
     parser.add_argument("--load-mode", default=None, help="Model loading mode for -lm (default: none when --ngl >= 99, else auto).")
+    parser.add_argument("--extra-args", default="", help="Extra flags passed through to the llama.cpp binary, as one quoted string (e.g. \"-ot per_layer_token_embd=CPU -ncmoe 30 -lzm on\").")
     parser.add_argument(
         "--out",
         type=Path,
@@ -144,6 +146,8 @@ def main() -> int:
         cmd.extend(["-ctv", args.ctv])
     if args.device:
         cmd.extend(["-dev", args.device])
+    if args.extra_args:
+        cmd.extend(shlex.split(args.extra_args, posix=False))
 
     t0 = time.monotonic()
     poller.start()
