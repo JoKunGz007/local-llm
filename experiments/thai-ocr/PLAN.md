@@ -202,3 +202,20 @@ Vision on the same key: 56/56, 7/7, 0 wrong; 7-Eleven 117/117. With unclip 2.5 P
 (cause not checked; looser boxes probably run the receipt's close-set header lines together). Caveats: 7 orders, and the setting was chosen on them, so it
 needs fresh screenshots before it means anything; the app would need per-subject settings (or to know the subject
 before OCR) to keep both. Diagnostic: finance repo `.runtime/lineman-paddle-why.harness.ts` (masked shapes only).
+
+**Next round, planned 2026-12-14** (owner: worth doing out of interest, cost aside; Gemini Neon consult
+`.tmp/agy_ocr_plan.md`, its PLAN citations checked; web research same day, partly unverified).
+- **New test key:** 57 real images whose total and date come from the ledger and are confirmed by a same-day
+  bank-statement row: 36 slips (`quick_check`, linked by QR payload, no OCR) + 21 7-Eleven screenshots (linked by
+  receipt number from Vision's cached words, used only to link). Built by `.tmp/receipts/link_key.py` from a hosted
+  read-only query (owner grant 2026-12-14); key and ledger pulls stay in gitignored `.tmp/receipts/`. LINE MAN has no
+  key yet. **Never train on these 57.** Metric: exact field pass (total to the satang, date) per subject, 0 wrong digits.
+- **Order:** (1) confirm the 7-Eleven/slip misses are recognizer-bound: 2–4 px vertical padding on recognizer crops,
+  no global upscaling (it gave 0/117 above); (2) fine-tune `th_PP-OCRv5_mobile_rec` in `.venv/paddle-gpu`: ~4,000
+  crops = ~1,800 real crops from Paddle det boxes aligned to Vision cached words (overlap ≥0.6, drop merges), ~150
+  owner-checked hard crops upsampled 3–5×, ~2,000 synthetic lines rendered in WSL with HarfBuzz/raqm (Windows PIL
+  drops Thai marks) in 6–10 fonts; low LR (~1e-4); split by receipt, not crop; regression-check LINE MAN and cards;
+  (3) Typhoon OCR V2 0.8B then 2B zero-shot in WSL (vLLM/Ollama, no confirmed GGUF; long side ≥1,600 px; custom
+  licence; outputs layout blocks, not word boxes, so the parsers can't take it directly); (4) OpenThai 2.2 (iApp,
+  ONNX, Apache) optional. Deferred: Typhoon QLoRA (barely fits 8 GB; Paddle iterates ~20× faster).
+- Qwen4-35B-A3B vision is being measured on the same 57 as the VLM reference.

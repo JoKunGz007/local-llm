@@ -88,6 +88,44 @@ Qwen3.5-4B **3.3 → 6.7**, 3 → 3; Nemotron E4B 5.5 → 5.5, 3 → 3; Gemma E4
 - **Vision** (`bench_vision.py`, Qwen4 + mmproj, `-ncmoe 34`, ctx 8192, synthetic images): 4/5, mean 0.93,
   25.3 tok/s; the miss was the date field on the Thai invoice.
 
+### Real-receipt vision test (2026-12-14, Qwen4 first)
+Capability test on the owner's real Thai documents; harness and data in gitignored `.tmp/receipts/` (counts only;
+key building in `experiments/thai-ocr/PLAN.md` § Next round). 57 images whose total and date are ledger values
+confirmed by a same-day bank-statement row: 36 bank transfer slips, 21 7-Eleven app screenshots. JSON
+`{total, date}`, temperature 0; exact satang and exact ISO date. Qwen4 = UD-IQ2_XXS + `mmproj-F16`, `-ncmoe 34`,
+ctx 12288, reasoning off.
+
+| Run | Slips total | Slips date | 7-11 total | 7-11 date | s/image |
+|---|---:|---:|---:|---:|---:|
+| default image size (~1,770 tokens) | 36/36 | 9/36 | 15/21 | 21/21 | ~30 |
+| + Thai month abbreviations listed in prompt | 36/36 | 15/36 | – | – | ~18 |
+| + `--image-min-tokens 4096 --image-max-tokens 4096` | 36/36 | **27/36** | 15/21 | 21/21 | ~50 / ~20 |
+
+- **Slip date misses are all month-only** (day and year right; most exactly two months off: one look-alike pair of
+  Thai month abbreviations). The key was re-checked on the 21 misses of the first run: the bank has a same-amount
+  row on the key's date for all 21, on the model's date for 2 (coincidence).
+- **Resolution is the lever:** raising `--image-max-tokens` alone changes nothing (these images sit below the
+  2,116 default cap); forcing them up with `--image-min-tokens` does. Compare every vision model at forced 4,096.
+- **7-Eleven total misses are a field choice, not a misread:** 4 of 6 are the receipt's subtotal before discount,
+  2 others are above the net. Resolution doesn't change them; the prompt should ask for the net after discounts.
+- **Model comparison** (same final prompt: Thai month list + "final amount paid after discounts"; images forced up:
+  Qwen `--image-min-tokens 4096`, Gemma/Nemotron `-b 2048 -ub 2048 --image-min/max-tokens 2048` because llama.cpp
+  silently caps their non-causal image encoder at `n_ubatch`, 512 by default). Pass = total and date both right:
+
+  | Model | Slips (36) | 7-11 (21) | All 57 | Wall (57 images) |
+  |---|---:|---:|---:|---:|
+  | Gemma 4 12B IQ4_XS | **34** | 14 | **48** | 341 s |
+  | Nemotron-3.5-Bolt E4B | **34** | 14 | **48** | **195 s** |
+  | Qwen4-35B-A3B IQ2_XXS | 27 | 15 | 42 | ~1,600 s (slips 1,807 + 7-11 483, downloads running) |
+  | Qwen3.5-9B | 25 | 14 | 39 | 434 s |
+  | Gemma 12B at the default 512 image tokens | 30 | 9 | 39 | 117 s |
+
+  Qwen models miss slip months; Gemma/Nemotron don't. All models get 14–15/21 7-Eleven totals (subtotal trap); the net
+  wording didn't help Qwen4. Gemma 12B left 2 totals empty instead of guessing. Gemma E4B and E2B pending (projectors
+  downloading). Projectors: `models/gguf/mmproj/*-mmproj-F16.gguf` (unsloth, SHA-256 verified by fetchbox).
+- The ledger values originally came from the finance app's Vision + parser pipeline, so that pipeline scores 57/57
+  by construction (on receipts that reached the ledger); it is the reference, not a competitor.
+
 ## v2 (2026-12-13, superseded by v2.1) — 26 tasks, 30 after 16K/28K expansion
 v1 (below, kept for history) saturated on Thai and tools. v2 scores are **not comparable** with v1 files
 (`metadata.eval_version` = `v2`; absent in v1). Decision: DECISIONS D-012.

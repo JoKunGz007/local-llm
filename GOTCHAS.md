@@ -151,3 +151,12 @@ add Thai-text fields to vision golds without checking the rendering first. Check
 ## `bench_cap.build_server_cmd` has no `--mmproj` (2026-12-14)
 Vision runs need the projector; `bench_vision.py` appends `--mmproj` (and `--no-mmproj-offload` on fallback)
 itself. Other scripts reusing `build_server_cmd` won't load vision unless they do the same.
+
+## llama.cpp vision: image tokens silently capped (2026-12-14)
+- **Gemma-family projectors** (Gemma 4, Nemotron Bolt E4B): the server logs `cap image_max_tokens ... to 512
+  (n_ubatch = 512) because model needs non-causal attention on image`. Pass `-b 2048 -ub 2048` with
+  `--image-min-tokens 2048 --image-max-tokens 2048`; on real receipts this took Gemma 12B from 39 to 48/57.
+- **Qwen-VL projectors:** default cap 2,116 tokens, but phone screenshots already sit below it (~1,770), so raising
+  `--image-max-tokens` changes nothing; `--image-min-tokens 4096` forces upscaling (slip dates 15 → 27/36).
+- Check the server log's `prompt processing, n_tokens =` line to see what an image really cost.
+- From Git Bash, `agy -p "/usage"` is mangled into a path (MSYS); run it from PowerShell.
