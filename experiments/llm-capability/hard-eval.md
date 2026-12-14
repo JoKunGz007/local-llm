@@ -70,16 +70,21 @@ Reasoning settings, short categories only (coding + tools + Thai + grounding, 23
 Qwen3.5-4B **3.3 → 6.7**, 3 → 3; Nemotron E4B 5.5 → 5.5, 3 → 3; Gemma E4B 4.8 → 4.8, 3 → 4; Gemma E2B
 5.5 → 5.5, 3 → 4.
 
-- **Ranking holds:** Qwen4 > Gemma 12B (3 points, at the tie edge; Qwen4 also leads macro and coding partial
-  and is 2× faster on wall time) > Nemotron E4B ≈ Qwen3.5-9B > Gemma E4B ≈ Qwen3.5-4B > Gemma E2B.
+- **Ranking holds:** Qwen4 > Gemma 12B by 2.8 points, a tie under the ≤2–3 rule; Qwen4 leads on the
+  tie-breakers (coding partial 7.5 vs 5.2, long 8/8 vs 6/8, 2× faster wall time), Gemma 12B b512 on Thai (3/3)
+  and grounding (4/4) > Nemotron E4B ≈ Qwen3.5-9B > Gemma E4B ≈ Qwen3.5-4B > Gemma E2B.
 - **Noise:** the Qwen4 repeat run gave the same pass set and points on coding + Thai + grounding (13.0 both).
-  At temperature 0 run-to-run noise is about zero; the MTP-off check failing one coding task that MTP-on
-  passed shows numeric-path changes still flip single tasks.
+  Runs are deterministic at fixed flags, but the MTP-off check failing one coding task that MTP-on passed
+  shows numeric-path changes flip single tasks: keep the ±2–3 point tie band.
 - **Thai v2.1 now separates:** Gemma 12B and both E4Bs 3/3; `th_be_deadlines` still fails for most.
 - **`hg_counterfactual_calc` is the discriminating grounding task:** failed by every model except Gemma 12B
   with reasoning on and Gemma E4B / E2B with the grounding prompt.
 - **MTP decode drop explained:** with downloads idle, MTP on 48.6 tok/s vs off 35.8 on `hc_multibug` +
   `hc_expr_eval` (acceptance 0.90). The v2 drop to 22.7 was contention from the parallel downloads.
+- **Gemini Neon review** (`.tmp/agy_v21_results.md`, untracked; its numbers checked): freeze v2.1 as the
+  text baseline (range 18.8–28.0, not saturated). A later v2.2 should only add Thai tasks (3 → 5–6; each now
+  moves macro 6.7 %) and replace two easy grounding tasks (3 of 4 solved by all). Projected, not run as one
+  pass: Qwen3.5-9B off + grounding prompt ≈ 25.8 (ties Gemma 12B), Qwen3.5-4B + prompt ≈ 23.7.
 - **Vision** (`bench_vision.py`, Qwen4 + mmproj, `-ncmoe 34`, ctx 8192, synthetic images): 4/5, mean 0.93,
   25.3 tok/s; the miss was the date field on the Thai invoice.
 

@@ -152,7 +152,7 @@ Notes on misses (and earlier v1 12-task uncapped thinking run):
 Always enable Flash Attention (`-fa on`) and `q8_0` KV cache (`-ctk q8_0 -ctv q8_0`) — verified zero perplexity loss and keeps 9B/12B fits inside 8 GB VRAM.
 
 0. **Highest quality (eval v2.1 26/31, 28.0 points, 2026-12-14): `Qwen4-35B-A3B-UD-IQ2_XXS`** (mmap + lazy n-gram table, `-ot per_layer_token_embd=CPU`, `q4_0` KV, `-np 1`). Short chat/coding/tools: `-ncmoe 28` + `--spec-type draft-mtp`; long documents: `-ncmoe 24`, MTP off (D-013). Needs most of the 16 GB RAM: close heavy apps; use Gemma 12B below when multitasking. Reasoning stays off (budget 512 scored lower). Vision works with `--mmproj` (4/5 synthetic, `-ncmoe 34`, ctx 8192). Details: [hard-eval.md](hard-eval.md) § v2.1 results.
-   - **Small-model tip (v2.1):** Qwen3.5-9B/4B need `--grounding-prompt`-style system text for tool use (tools 4→7 and 3.3→6.7 of 7), or Qwen3.5-9B with reasoning budget 512. Nemotron E4B (23.0 points, 56 tok/s) is the best of the small models.
+   - **Small-model tip (v2.1):** Qwen3.5-9B/4B need `--grounding-prompt`-style system text for tool use (tools 4→7 and 3.3→6.7 of 7), with reasoning **off** (with budget 512 the prompt made 9B tools worse, 7→5.3). Nemotron E4B (23.0 points, 3/3 Thai, 56 tok/s) is the best small model without prompt tuning. Gemma 12B: budget 512 for Thai/grounding, reasoning off for coding (6.8 vs 5.2).
 1. **Primary quality & Thai daily driver (`<= 32K` single-slot): `gemma-4-12b-it-IQ4_XS.gguf`**
    - Flags: `-ngl 99 -fa on -ctk q8_0 -ctv q8_0 -np 1 -c 32768` (or `-c 16384` if keeping default `n_slots = 4`). Use `--reasoning off` for fast chat/coding/Thai at `~44 tok/s` (**17/18**); switch to `--reasoning on --reasoning-budget 512` for **18/18** accuracy / strict missing-arg tool refusal at `~40 tok/s`.
    - Trade-off: `562–1,060 tok/s` prompt eval (`-np 1`) and `3.11` Thai chars/tok.
@@ -173,7 +173,7 @@ Always enable Flash Attention (`-fa on`) and `q8_0` KV cache (`-ctk q8_0 -ctv q8
 
 ## Later (backlog, owner OK per item)
 - **Eval v2.1 run** (2026-12-14): results in [hard-eval.md](hard-eval.md) § v2.1 results. MTP drop item closed (contention from downloads: 48.6 vs 35.8 tok/s with them idle).
-- **Next:** real-receipt vision test (owner granted `personal-finance-app/receipts_sample` reading 2026-12-14; counts-only, independent answer key); Strata (#16/#17, driver 546.92 < engine min 576.02).
+- **Next:** real-receipt vision test (owner granted `personal-finance-app/receipts_sample` reading 2026-12-14; counts-only). Gemini's advice: answer key from the ledger backup (blind 1-to-1 matches only, drop ambiguous), Google Vision + parser only as a comparison baseline; score total (exact), date (ISO, BE→CE) and JSON validity / null abstention, per source; Strata (#16/#17, driver 546.92 < engine min 576.02).
 - **Grounding (tool/document over training knowledge):** compare `--grounding-prompt` off vs on per model. If a strict prompt keeps a model grounded, consider a small local RAG/web-lookup setup (search tool + doc folder) for the daily driver; if not, try reasoning-on and quote-the-source answers first. Separate project; don't build before the numbers.
 - **LLT power preset:** retest the long tasks on a performance preset while plugged in (owner's click).
 - **QLoRA a 4B** for one narrow task (OCR field extraction), only if prompting keeps failing.
