@@ -129,6 +129,34 @@ ctx 12288, reasoning off.
 - The ledger values originally came from the finance app's Vision + parser pipeline, so that pipeline scores 57/57
   by construction (on receipts that reached the ledger); it is the reference, not a competitor.
 
+### Reddit leads: sampler penalties and Swift reasoning-on (2026-12-14)
+Leads from five r/LocalLLaMA / r/LocalLLM posts, triaged with Gemini Neon (`.tmp/agy_reddit_consult*.md`,
+consensus in 2 rounds). Same slice as the v2.1 reasoning check: coding + Thai + grounding (16 tasks), Qwen4 setup as
+v2.1 (`-ncmoe 28`, MTP), reasoning on with budget 512 unless noted. Pass bar: beat reasoning-off 13.0 points with
+coding ≥7.5. Files `out/pen_*.json`, queue `.tmp/queue_pen.sh`.
+
+| Run | Points | Pass | Coding | Thai | Grounding | Hit token cap | Wall |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Qwen4 reasoning off (v2.1 baseline) | **13.0** | 11/16 | **7.5** | 2.5 | 3.0 | 0 | 252 s |
+| Qwen4 budget 512 (v2.1) | 12.2 | 10/16 | 5.4 | 2.8 | 4.0 | 1 | 602 s |
+| + `--presence-penalty 1.0` | 12.1 | 9/16 | 5.9 | 2.2 | 4.0 | 0 | 426 s |
+| + `--repeat-penalty 1.05` | 12.8 | 12/16 | 6.8 | 2.0 | 4.0 | 0 | 430 s |
+| Swift-Qwen4 IQ2_XXS, budget 512 | 11.8 | 10/16 | 5.5 | 2.2 | 4.0 | 0 | 431 s |
+| Swift-Qwen4 IQ2_XXS, budget 1024 | 11.7 | 8/16 | 4.9 | 2.8 | 4.0 | 0 | 599 s |
+
+- **No run passes.** Either penalty removes the one capped (looping) answer and cuts wall time by ~30 % against plain
+  budget 512, and repeat 1.05 gets the most passes (12/16), but both lose Thai points and stay under reasoning-off on
+  coding. Keep reasoning off and the default samplers for Qwen4 at IQ2_XXS.
+- **Swift with reasoning on doesn't help either** (it was dropped with reasoning off in D-013).
+- Reasoning on gives grounding 4/4 against 3/4 in every run; that is the only consistent gain.
+- Not applicable here: LPCompact (transformers/bf16 only, starts compacting at 65K positions, no vision), NVFP4
+  builds (need Blackwell). Unbound v1.4 skipped: vendor-only bf16 claims, no confirmed mmproj, IQ2_M 14 GB.
+- **Daily-driver thread** (r/LocalLLaMA 1yjtzxj, 199 comments, opinions): favourite low-bit quant is ISTA GSQ-RCO
+  IQ3_XXS / IQ3_S ("near UD-IQ4_XS"), but every report runs 32 GB RAM; no QUASAR, Thai, vision or 2-bit
+  comparison; one 6 GB user suspects MTP hurts (untested; it helps here). Changed nothing but the step-up cap in D-014.
+- Next from the same consult: QUASAR-QAT IQ2_XXS (same size as UD-IQ2_XXS; vendor KLD 0.203 Wiki-2048) on full v2.1
+  plus one 57-receipt row. Pass: ≥29/31 or ≥30.5 points, short MTP ≥35 tok/s, long wall ≤420 s.
+
 ## v2 (2026-12-13, superseded by v2.1) — 26 tasks, 30 after 16K/28K expansion
 v1 (below, kept for history) saturated on Thai and tools. v2 scores are **not comparable** with v1 files
 (`metadata.eval_version` = `v2`; absent in v1). Decision: DECISIONS D-012.

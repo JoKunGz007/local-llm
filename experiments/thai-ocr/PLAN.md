@@ -218,4 +218,5 @@ before OCR) to keep both. Diagnostic: finance repo `.runtime/lineman-paddle-why.
   (3) Typhoon OCR V2 0.8B then 2B zero-shot in WSL (vLLM/Ollama, no confirmed GGUF; long side ≥1,600 px; custom
   licence; outputs layout blocks, not word boxes, so the parsers can't take it directly); (4) OpenThai 2.2 (iApp,
   ONNX, Apache) optional. Deferred: Typhoon QLoRA (barely fits 8 GB; Paddle iterates ~20× faster).
-- Qwen4-35B-A3B vision is being measured on the same 57 as the VLM reference.
+- VLM reference on the same 57 (llm-capability hard-eval § Real-receipt vision test): Gemma 4 12B and Nemotron E4B
+  48/57, Qwen4 42; Nemotron E4B (195 s for 57) is the baseline to beat.

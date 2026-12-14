@@ -123,6 +123,7 @@ Evidence: `experiments/llm-capability/hard-eval.md` (tuning table, v2 spec); `.t
 (Gemini consult, untracked); llm-reviewer pass on commit `2299d50`.
 
 ## D-013 · 2026-12-13 · Qwen4 long prompts at `-ncmoe 24`; drop DFlash2 drafter and Swift
+> Update 2026-12-14: Swift reasoning-on untested → tested, no gain (D-014).
 Why: a clean re-check (no subagents) gave `-ncmoe 24` 150 s vs 168 s at `28` on four 16K tasks, with less
 disk read and 7.0 GB peak VRAM; `22` was no faster and left ~500 MiB. Pinning `-t 8 -tb 8` was slower.
 On eval v2 the sagittarius-a DFlash2 drafter gave the same answers as `draft-mtp` but slower decode, and
@@ -130,3 +131,17 @@ Swift-Qwen4 (reasoning off) scored 15 vs 16/22 at the same speed.
 How: long prompts `-ncmoe 24`, MTP off; short prompts stay `-ncmoe 28` + `draft-mtp` (MTP at 24 risks VRAM:
 7.8 GB in the tuning batch). DFlash2 and Swift are not pursued; Swift reasoning-on is untested.
 Evidence: `experiments/llm-capability/hard-eval.md` § v2 results; `out/tune2_*`, `out/v2_*` (gitignored).
+
+## D-014 · 2026-12-14 · Qwen4 keeps reasoning off and default samplers; receipts go to the thai-ocr round
+Why: on coding + Thai + grounding (16 tasks) with reasoning on, budget 512, neither `--presence-penalty 1.0` (12.1)
+nor `--repeat-penalty 1.05` (12.8) beat reasoning off (13.0, coding 7.5); both cost Thai points. Swift-Qwen4 with
+reasoning on scored 11.8 / 11.7 (budget 512 / 1024). On the 57 real receipts Gemma 4 12B and Nemotron E4B lead
+(48/57); Qwen models misread Thai slip months and every model takes the 7-Eleven subtotal on ~6/21. Triage of five
+Reddit leads agreed with Gemini Neon in two rounds (`.tmp/agy_reddit_consult*.md`).
+How: Qwen4 stays reasoning off, default samplers. Skip Unbound v1.4, LPCompact, NVFP4 builds and ISTA GSQ-RCO IQ3.
+Test one quant change: QUASAR-QAT IQ2_XXS (same RAM as UD-IQ2_XXS) on full v2.1 plus one receipt row; adopt it if
+≥29/31 or ≥30.5 points with short MTP ≥35 tok/s and long wall ≤420 s. Receipt effort moves to
+`experiments/thai-ocr/PLAN.md` § Next round, Nemotron E4B as the VLM baseline. If QUASAR IQ2_XXS passes, stop; if it
+lands in the tie band, the only step-up is QUASAR IQ2_S (13.38 GB): IQ3 quants (15.5 GB+) are out on 15 GB RAM
+(every Reddit IQ3 report had 32 GB). No engram-table (BF16 vs IQ4_NL) test; MTP stays on for short prompts.
+Evidence: `experiments/llm-capability/hard-eval.md` § Reddit leads, § Real-receipt vision test; `out/pen_*` (gitignored).
