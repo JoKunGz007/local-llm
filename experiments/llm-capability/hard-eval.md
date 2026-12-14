@@ -119,11 +119,13 @@ ctx 12288, reasoning off.
   | Qwen4-35B-A3B IQ2_XXS | 27 | 15 | 42 | ~1,600 s (slips 1,807 + 7-11 483, downloads running) |
   | Qwen3.5-9B | 25 | 14 | 39 | 434 s |
   | Gemma 4 E4B Q4_K_M | 21 | 11 | 32 | 171 s |
+  | Gemma 4 E2B Q4_K_M | 3 | 0 | 3 | 136 s |
   | Gemma 12B at the default 512 image tokens | 30 | 9 | 39 | 117 s |
 
   Qwen models miss slip months; Gemma/Nemotron don't. All models get 14–15/21 7-Eleven totals (subtotal trap); the net
   wording didn't help Qwen4. Gemma 12B left 2 totals empty instead of guessing. Gemma E4B (32/57) misses 15 slip dates and 7 of 21 7-Eleven
-  totals. Gemma E2B pending (projector downloading). Projectors: `models/gguf/mmproj/*-mmproj-F16.gguf` (unsloth, SHA-256 verified by fetchbox).
+  totals. Gemma E2B (3/57) is unusable here: slip totals 34/36 but dates 4/36, 7-Eleven
+  totals 4/21 and dates 0/21. Projectors: `models/gguf/mmproj/*-mmproj-F16.gguf` (unsloth, SHA-256 verified by fetchbox).
 - The ledger values originally came from the finance app's Vision + parser pipeline, so that pipeline scores 57/57
   by construction (on receipts that reached the ledger); it is the reference, not a competitor.
 
