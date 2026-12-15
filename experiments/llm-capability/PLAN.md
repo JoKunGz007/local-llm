@@ -173,7 +173,8 @@ Always enable Flash Attention (`-fa on`) and `q8_0` KV cache (`-ctk q8_0 -ctv q8
 
 ## Later (backlog, owner OK per item)
 - **Eval v2.1 run** (2026-12-14): results in [hard-eval.md](hard-eval.md) § v2.1 results. MTP drop item closed (contention from downloads: 48.6 vs 35.8 tok/s with them idle).
-- **Next: QUASAR-QAT IQ2_XXS** (fetchbox #24/#25, `models/gguf/QUASAR-Qwen4-35B-A3B-IQ2_XXS/`; reuse the Unsloth `mmproj-F16`): full v2.1 (short `-ncmoe 28` + MTP, long `-ncmoe 24`) plus one 57-receipt row at `--image-min-tokens 4096`; pass bar in D-014. Then the thai-ocr round ([../thai-ocr/PLAN.md](../thai-ocr/PLAN.md) § Next round). Strata blocked (#16/#17, driver 546.92 < engine min 576.02).
+- **Next: the thai-ocr round** ([../thai-ocr/PLAN.md](../thai-ocr/PLAN.md) § Next round). QUASAR-QAT IQ2_XXS tied UD-IQ2_XXS and ik_llama.cpp was slower (D-015, [hard-eval.md](hard-eval.md)); Qwen4 quant/engine work on llama.cpp stops here.
+- **NVIDIA driver update (owner, at home):** 546.92 → Game Ready **621.40 or later** (621.40 fixes the `nvlog.nvlgstg` excessive-write bug; Legion Discord #warnings, 2026-11-27; 546.92 also predates the May and Sep/Oct 2026 NVIDIA security bulletins). Unblocks Strata (min 576.02) and Basalt-Ampere (CUDA 13). After it: re-run the v2.1 short set on llama.cpp `b13099` to confirm no regression against 26/31 and 37.8 tok/s, then test those engines.
 - **Grounding (tool/document over training knowledge):** compare `--grounding-prompt` off vs on per model. If a strict prompt keeps a model grounded, consider a small local RAG/web-lookup setup (search tool + doc folder) for the daily driver; if not, try reasoning-on and quote-the-source answers first. Separate project; don't build before the numbers.
 - **LLT power preset:** retest the long tasks on a performance preset while plugged in (owner's click).
 - **QLoRA a 4B** for one narrow task (OCR field extraction), only if prompting keeps failing.

@@ -804,7 +804,8 @@ def build_server_cmd(args: argparse.Namespace, gguf_path: Path) -> list[str]:
         args.reasoning,
     ]
     load_mode = args.load_mode if args.load_mode is not None else ("none" if args.ngl >= 99 else "auto")
-    cmd.extend(["-lm", load_mode])
+    if load_mode != "skip":  # "skip": forks without -lm (ik_llama.cpp)
+        cmd.extend(["-lm", load_mode])
     if args.reasoning_budget is not None:
         cmd.extend(["--reasoning-budget", str(args.reasoning_budget)])
     if args.np is not None:
@@ -857,7 +858,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--device", default=None, help="Optional -dev device filter (e.g. Vulkan0).")
     parser.add_argument("--np", type=int, default=1, help="Parallel slot count for -np (default: 1).")
     parser.add_argument("--batch", type=int, default=512, help="Batch size for -b and -ub (default: 512).")
-    parser.add_argument("--load-mode", default=None, help="Model loading mode for -lm (default: none when --ngl >= 99, else auto).")
+    parser.add_argument("--load-mode", default=None, help="Model loading mode for -lm (default: none when --ngl >= 99, else auto; skip = omit -lm).")
     parser.add_argument("--extra-args", default="", help="Extra flags passed through to the llama.cpp binary, as one quoted string (e.g. \"-ot per_layer_token_embd=CPU -ncmoe 30 -lzm on\").")
     parser.add_argument("--skip-tools", action="store_true", help="Skip tool-calling tasks (e.g. for AmaFloat).")
     parser.add_argument("--base-url", default=None, help="External server base URL (skips spawning).")

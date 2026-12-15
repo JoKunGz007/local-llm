@@ -133,6 +133,7 @@ How: long prompts `-ncmoe 24`, MTP off; short prompts stay `-ncmoe 28` + `draft-
 Evidence: `experiments/llm-capability/hard-eval.md` § v2 results; `out/tune2_*`, `out/v2_*` (gitignored).
 
 ## D-014 · 2026-12-14 · Qwen4 keeps reasoning off and default samplers; receipts go to the thai-ocr round
+> Update 2026-12-15: QUASAR IQ2_XXS tested → tie band, UD-IQ2_XXS kept, IQ2_S step-up not queued (D-015).
 Why: on coding + Thai + grounding (16 tasks) with reasoning on, budget 512, neither `--presence-penalty 1.0` (12.1)
 nor `--repeat-penalty 1.05` (12.8) beat reasoning off (13.0, coding 7.5); both cost Thai points. Swift-Qwen4 with
 reasoning on scored 11.8 / 11.7 (budget 512 / 1024). On the 57 real receipts Gemma 4 12B and Nemotron E4B lead
@@ -145,3 +146,14 @@ Test one quant change: QUASAR-QAT IQ2_XXS (same RAM as UD-IQ2_XXS) on full v2.1 
 lands in the tie band, the only step-up is QUASAR IQ2_S (13.38 GB): IQ3 quants (15.5 GB+) are out on 15 GB RAM
 (every Reddit IQ3 report had 32 GB). No engram-table (BF16 vs IQ4_NL) test; MTP stays on for short prompts.
 Evidence: `experiments/llm-capability/hard-eval.md` § Reddit leads, § Real-receipt vision test; `out/pen_*` (gitignored).
+
+## D-015 · 2026-12-15 · Keep Qwen4 UD-IQ2_XXS on llama.cpp; QUASAR, ik_llama.cpp and the trunk recipe stop
+Why: QUASAR-QAT IQ2_XXS tied the baseline on v2.1 (26/31, 28.5 vs 28.0 points, inside the ±2–3 band, below the
+D-014 bar) and was worse on receipts (38 vs 42/57, slips 22 vs 27). ik_llama.cpp (`cbccaf3`) ran 3× slower per
+coding task with 2–8× longer output and was stopped after 5 tasks. The Reddit "trunk matters" recipe (r/LocalLLM
+1yjyil1) would cost ~0.8 GiB VRAM and a 35–70 GB download; QUASAR already raises much of that trunk and only ties.
+How: UD-IQ2_XXS + llama.cpp `b13099` stays the Qwen4 setup. QUASAR IQ2_S (D-014's step-up) is not queued. Next is the
+thai-ocr round; Strata and Basalt-Ampere wait for the driver update (`experiments/llm-capability/PLAN.md`).
+`bench_cap.py --load-mode skip` omits `-lm` for forks without it.
+Evidence: `experiments/llm-capability/hard-eval.md` § QUASAR-QAT, § ik_llama.cpp, § Reddit "trunk matters";
+`out/qsr_*` (gitignored); `.tmp/agy_trunk_consult.md`.

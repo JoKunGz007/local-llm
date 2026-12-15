@@ -17,6 +17,27 @@ Claims from six Reddit threads, checked three ways: Claude's reading, a Claude w
 
 T5 and T6 were read later from full URLs the owner sent; Gemini's earlier search-snippet summaries of them caught the gist but missed most specifics.
 
+### More threads read later (Dec 2026), for revisiting
+Cited by ID in [hard-eval.md](hard-eval.md) and `DECISIONS.md` (D-014, D-015), or read as background.
+
+| Thread | Used for | Post |
+|---|---|---|
+| Qwen4-35B-A3B quantisation discovery: the trunk matters | D-015 no-go | [r/LocalLLM 1yjyil1](https://www.reddit.com/r/LocalLLM/comments/1yjyil1/) |
+| Which Qwen 4 35B version are you daily driving? | D-014 (QUASAR pick, ISTA IQ3, Unbound) | [r/LocalLLaMA 1yjtzxj](https://www.reddit.com/r/LocalLLaMA/comments/1yjtzxj/) |
+| Qwen 4 35B vs Qwen3.8 Flash-Next on real work (T4 original) | T4 | [r/LocalLLM 1yfw8qk](https://www.reddit.com/r/LocalLLM/comments/1yfw8qk/) |
+| Got Basalt running standalone on an RTX 3090 | Basalt-Ampere (after driver update) | [r/LocalLLM 1yildj1](https://www.reddit.com/r/LocalLLM/comments/1yildj1/) |
+| llama.cpp vs Basalt on Qwen4, RTX 5070 Ti 16 GB | engine gap | [r/LocalLLM 1ygmz2a](https://www.reddit.com/r/LocalLLM/comments/1ygmz2a/) |
+| Inference engine megadebate (Strata / Basalt) | engine gap | [r/unsloth 1yg9dfu](https://www.reddit.com/r/unsloth/comments/1yg9dfu/) |
+| Qwen4 finally got me to move on from llama.cpp | engine gap | [r/LocalLLaMA 1ygdctq](https://www.reddit.com/r/LocalLLaMA/comments/1ygdctq/) |
+| Inference engines are becoming too fragmented | background | [r/LocalLLaMA 1y30a6x](https://www.reddit.com/r/LocalLLaMA/comments/1y30a6x/) |
+| Local LLM engine that worked better for you | background | [r/LowEndLocalAI 1y53vo4](https://www.reddit.com/r/LowEndLocalAI/comments/1y53vo4/) |
+| Basalt: fast Blackwell inference engine for Qwen | Basalt (RTX 50 only) | [r/LocalLLaMA 1x4xmxb](https://www.reddit.com/r/LocalLLaMA/comments/1x4xmxb/) |
+| Basalt Flash-Next at 665 tok/s | Basalt (RTX 50 only) | [r/LocalLLaMA 1x223ai](https://www.reddit.com/r/LocalLLaMA/comments/1x223ai/) |
+| Is there a way to disable reasoning per request? | reasoning off | [r/LocalLLaMA 1ti3fvm](https://www.reddit.com/r/LocalLLaMA/comments/1ti3fvm/) |
+| (topic not recorded) | — | [r/LocalLLaMA 1sk6kst](https://www.reddit.com/r/LocalLLaMA/comments/1sk6kst/) |
+
+The D-014 repeat-penalty post's ID wasn't kept.
+
 ## What matters for this laptop (8 GB VRAM, 15.2 GB RAM, Windows)
 
 1. **The ceiling test is realistic, and other engines may do much better than stock llama.cpp.** A desktop RTX 3070 8 GB (+32 GB DDR4) reproduced T1's setup at **1,200–1,300 t/s prefill, 45–55 t/s decode (prose), ~95 t/s (code)** at 100K ctx (T1 comment, UNVERIFIED). Our RAM is half that, so expect less. T3 measured stock llama.cpp at ~31–33 t/s vs ~82 t/s for Strata on the same 1080 Ti (OP admits test lengths differed).

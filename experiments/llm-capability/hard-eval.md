@@ -117,6 +117,7 @@ ctx 12288, reasoning off.
   | Gemma 4 12B IQ4_XS | **34** | 14 | **48** | 341 s |
   | Nemotron-3.5-Bolt E4B | **34** | 14 | **48** | **195 s** |
   | Qwen4-35B-A3B IQ2_XXS | 27 | 15 | 42 | ~1,600 s (slips 1,807 + 7-11 483, downloads running) |
+  | Qwen4-35B-A3B QUASAR-QAT IQ2_XXS (2026-12-15) | 22 | 16 | 38 | 3,487 s (12.5 tok/s, downloads idle) |
   | Qwen3.5-9B | 25 | 14 | 39 | 434 s |
   | Gemma 4 E4B Q4_K_M | 21 | 11 | 32 | 171 s |
   | Gemma 4 E2B Q4_K_M | 3 | 0 | 3 | 136 s |
@@ -156,6 +157,35 @@ coding ≥7.5. Files `out/pen_*.json`, queue `.tmp/queue_pen.sh`.
   comparison; one 6 GB user suspects MTP hurts (untested; it helps here). Changed nothing but the step-up cap in D-014.
 - Next from the same consult: QUASAR-QAT IQ2_XXS (same size as UD-IQ2_XXS; vendor KLD 0.203 Wiki-2048) on full v2.1
   plus one 57-receipt row. Pass: ≥29/31 or ≥30.5 points, short MTP ≥35 tok/s, long wall ≤420 s.
+
+### QUASAR-QAT IQ2_XXS vs UD-IQ2_XXS (2026-12-15, same v2.1 flags)
+Files `out/qsr_{short,gp,long}.json`, receipts `.tmp/receipts/out/qsr.json`. Wall = sum of per-task `wall_s`
+for both rows (so the baseline reads 335 + 364 s here, not the 348 + 377 s run totals above).
+
+| Quant | Total | Points | Coding | Tools | Thai | Grounding | Long | Wall short + long | Mean tg short / long | Receipts |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| UD-IQ2_XXS (baseline) | 26/31 | 28.0 | 6/9 (7.5) | 7/7 | 2/3 (2.5) | 3/4 | 8/8 | 335 + 364 s | 37.8 / 28.3 | 42/57 (slips 27) |
+| QUASAR-QAT IQ2_XXS | 26/31 | **28.5** | 5/9 (7.0) | 7/7 | 2/3 (2.5) | **4/4** | 8/8 | 379 + 362 s | **39.0 / 29.7** | 38/57 (slips 22) |
+
+- **Tie, not a pass** (bar ≥29/31 or ≥30.5 points): +0.5 points inside the ±2–3 band; it trades one coding task
+  for `hg_counterfactual_calc`. With `--grounding-prompt`: 11/11 vs 10/11. Speed bars pass.
+- **Receipts worse:** slips 22/36 vs 27 (dates), 7-Eleven 16/21 vs 15. Keep UD-IQ2_XXS as the daily driver.
+
+### ik_llama.cpp on UD-IQ2_XXS (2026-12-15, stopped after 5 coding tasks)
+Build `cbccaf3` (VS 2022, CUDA 12.4, `CMAKE_CUDA_ARCHITECTURES=86-real`, in gitignored `bin/ik-llama-src`), same
+v2.1 short flags with ik spellings (`-dple` for `-lzm on`, `--spec-type mtp`, mmap default, harness
+`--load-mode skip`). Per request against the llama.cpp baseline's first 5 coding tasks: prefill 9–12 ms/token
+vs 2–6, decode 28–45 ms/token vs 20–24, output 2.1K–8.2K tokens (two hit the 8,192 cap) vs 0.4K–1.1K. MTP
+accepted 73–90 %. 18 min for 5 tasks vs ~6 min for the whole short set, so it was stopped. The output length
+suggests reasoning off is not honoured or it loops (not checked). **Not worth pursuing** on this box.
+
+### Reddit "trunk matters" quant claim ([r/LocalLLM 1yjyil1](https://www.reddit.com/r/LocalLLM/comments/1yjyil1/), 2026-12-15): no-go
+Claim: 8-bit attention/delta-net/shared expert plus BF16 hyper-connections, with 4-bit experts, beats generic quants
+(one agentic task, 1–2 runs, 69 vs 79 on repeats). In UD-IQ2_XXS the shared expert and `hc_*_down_inject` are
+already Q8_0; `attn_qkv_gate` and `hc_*_up` are Q4_K. QUASAR raises `hc_*_up` to Q8_0 and `attn_k` to BF16 yet
+only ties (above). The recipe adds ~0.8 GiB VRAM (≈ +4 `-ncmoe` layers into the 15 GB RAM) and needs a
+35–70 GB source download. Gemini consult (`.tmp/agy_trunk_consult.md`) agrees: no-go unless a 2-bit-expert
+ablation shows ≥ +3 points.
 
 ## v2 (2026-12-13, superseded by v2.1) — 26 tasks, 30 after 16K/28K expansion
 v1 (below, kept for history) saturated on Thai and tools. v2 scores are **not comparable** with v1 files
