@@ -2645,10 +2645,11 @@ def with_grounding_prompt(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-def default_out_name(model_stem: str, reasoning: Any, reasoning_budget: Any, grounding_prompt: bool) -> str:
+def default_out_name(model_stem: str, reasoning: Any, reasoning_budget: Any, grounding_prompt: bool, temperature: float = 0, seed: int = 42) -> str:
     rb = f"_rb{reasoning_budget}" if reasoning_budget is not None else ""
     gp = "_gp" if grounding_prompt else ""
-    return f"hard_{EVAL_VERSION}_{model_stem}_rea-{reasoning}{rb}{gp}.json"
+    ts = f"_t{temperature:g}_s{seed}" if (temperature != 0 or seed != 42) else ""
+    return f"hard_{EVAL_VERSION}_{model_stem}_rea-{reasoning}{rb}{gp}{ts}.json"
 
 
 def overwrite_blocked(path: Path, overwrite: bool) -> bool:
@@ -3320,10 +3321,10 @@ class Usage:
         return None
 
 
-def run_task(task: dict[str, Any], post: Callable[[dict[str, Any]], dict[str, Any]], model: str, max_tokens: int) -> dict[str, Any]:
+def run_task(task: dict[str, Any], post: Callable[[dict[str, Any]], dict[str, Any]], model: str, max_tokens: int, temperature: float = 0, seed: int = 42) -> dict[str, Any]:
     """Run one task through post(payload) -> response. Returns the per-task record."""
     messages = copy.deepcopy(task["messages"])
-    payload: dict[str, Any] = {"model": model, "messages": messages, "temperature": 0, "seed": 42, "max_tokens": max_tokens}
+    payload: dict[str, Any] = {"model": model, "messages": messages, "temperature": temperature, "seed": seed, "max_tokens": max_tokens}
     if task["kind"] == "tools":
         payload["tools"] = task["tools"]
     use = Usage()
@@ -3606,8 +3607,10 @@ def self_test() -> int:
     checks += 1
     n1 = default_out_name("m", "off", None, False)
     n2 = default_out_name("m", "on", 512, True)
-    if n1 != "hard_v2.1_m_rea-off.json" or n2 != "hard_v2.1_m_rea-on_rb512_gp.json":
-        failures.append(f"default_out_name unexpected: {n1}, {n2}")
+    n3 = default_out_name("m", "off", None, False, 0.25, 1)
+    n4 = default_out_name("m", "off", None, False, 0, 7)
+    if n1 != "hard_v2.1_m_rea-off.json" or n2 != "hard_v2.1_m_rea-on_rb512_gp.json" or n3 != "hard_v2.1_m_rea-off_t0.25_s1.json" or n4 != "hard_v2.1_m_rea-off_t0_s7.json":
+        failures.append(f"default_out_name unexpected: {n1}, {n2}, {n3}, {n4}")
     checks += 1
     with tempfile.TemporaryDirectory() as td:
         existing = Path(td) / "r.json"
@@ -3656,6 +3659,8 @@ def build_hard_parser():
     parser.add_argument("--long-tokens", default="16000,28000", help="Approximate prompt sizes for long tasks (default: 16000,28000; 28000 needs --ctx >= 32768).")
     parser.add_argument("--max-tokens", type=int, default=None, help="max_tokens per request for every task (default: per category, coding 8192, long 2048, others 4096).")
     parser.add_argument("--grounding-prompt", action="store_true", help="For the tools and grounding categories only, prepend a strict system prompt: answer only from tool results or provided documents, say 'not found' otherwise (default: off).")
+    parser.add_argument("--temperature", type=float, default=0, help="Sampling temperature for every request (default: 0). Non-default values add _t<temp>_s<seed> to the default output name.")
+    parser.add_argument("--seed", type=int, default=42, help="Sampling seed for every request (default: 42).")
     parser.add_argument("--overwrite", action="store_true", help="Replace an existing result file (default: refuse).")
     parser.add_argument("--self-test", action="store_true", help="Check every scorer against gold and wrong answers, no model needed.")
     return parser
@@ -3757,7 +3762,7 @@ def main() -> int:
     model_stem = args.model_name or (gguf_path.stem if gguf_path else "external")
     out_path = args.out
     if out_path is None:
-        out_path = DEFAULT_OUT_DIR / default_out_name(model_stem, args.reasoning, args.reasoning_budget, args.grounding_prompt)
+        out_path = DEFAULT_OUT_DIR / default_out_name(model_stem, args.reasoning, args.reasoning_budget, args.grounding_prompt, args.temperature, args.seed)
     out_path = out_path.resolve()
     if overwrite_blocked(out_path, args.overwrite):
         print(f"ERROR: {out_path} already exists; pass --overwrite to replace it or --out to choose another file", file=sys.stderr)
@@ -3784,7 +3789,7 @@ def main() -> int:
         if args.grounding_prompt:
             run_list = with_grounding_prompt(run_list)
         for task in run_list:
-            results.append(run_task(task, post, model_stem, max_tokens_for(task["category"], args.max_tokens)))
+            results.append(run_task(task, post, model_stem, max_tokens_for(task["category"], args.max_tokens), args.temperature, args.seed))
     finally:
         if proc is not None:
             proc.terminate()
@@ -3826,6 +3831,8 @@ def main() -> int:
                     "ctv": args.ctv,
                     "reasoning": args.reasoning,
                     "reasoning_budget": args.reasoning_budget,
+                    "temperature": args.temperature,
+                    "seed": args.seed,
                     "max_tokens": args.max_tokens,
                     "max_tokens_by_category": {c: max_tokens_for(c, args.max_tokens) for c in sorted({t["category"] for t in run_list})},
                     "long_tokens": sizes,
