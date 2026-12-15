@@ -7,7 +7,7 @@ How capable is this laptop for running local LLMs — first the **hardware ceili
 
 ## Hardware & network snapshot (2026-12-09)
 - **Laptop:** Lenovo 82RD, AMD Ryzen 7 6800H (8C/16T), **15.2 GB RAM**, Windows 11 Home.
-- **GPU:** NVIDIA GeForce RTX 3070 Laptop GPU, **8,192 MiB VRAM** (~6,344 MiB free with desktop apps open), driver `546.92` (CUDA `12.3`).
+- **GPU:** NVIDIA GeForce RTX 3070 Laptop GPU, **8,192 MiB VRAM** (~6,344 MiB free with desktop apps open), driver `621.47` (CUDA `13.5`; `546.92` / CUDA `12.3` until 2026-12-15).
 - **Disk:** `D:` 149.8 GB free (`C:` 87.2 GB free).
 - **Network:** ~717 KB/s (~2.5 GB/hr) from Hugging Face; large downloads use a resumable lock-guarded `curl.exe -C -` script (`download.ps1`).
 
@@ -174,7 +174,7 @@ Always enable Flash Attention (`-fa on`) and `q8_0` KV cache (`-ctk q8_0 -ctv q8
 ## Later (backlog, owner OK per item)
 - **Eval v2.1 run** (2026-12-14): results in [hard-eval.md](hard-eval.md) § v2.1 results. MTP drop item closed (contention from downloads: 48.6 vs 35.8 tok/s with them idle).
 - **Next: the thai-ocr round** ([../thai-ocr/PLAN.md](../thai-ocr/PLAN.md) § Next round). QUASAR-QAT IQ2_XXS tied UD-IQ2_XXS and ik_llama.cpp was slower (D-015, [hard-eval.md](hard-eval.md)); Qwen4 quant/engine work on llama.cpp stops here.
-- **NVIDIA driver update (owner, at home):** 546.92 → Game Ready **621.40 or later** (621.40 fixes the `nvlog.nvlgstg` excessive-write bug; Legion Discord #warnings, 2026-11-27; 546.92 also predates the May and Sep/Oct 2026 NVIDIA security bulletins). Unblocks Strata (min 576.02) and Basalt-Ampere (CUDA 13). After it: re-run the v2.1 short set on llama.cpp `b13099` to confirm no regression against 26/31 and 37.8 tok/s, then test those engines.
+- **Driver regression check (driver updated 2026-12-15):** 546.92 → Studio **621.47** (CUDA UMD 13.5; carries the 621.40 `nvlog.nvlgstg` write fix: the new driver logs to small `nvlogring` segments and `NVDisplay.Container` wrote 0.2 KB in 60 s). Re-run the v2.1 short set on llama.cpp `b13099` against 26/31 and 37.8 tok/s; then Strata (min 576.02) and Basalt-Ampere (CUDA 13) are unblocked.
 - **After the driver re-check: llama.cpp expert cache (`--moe-cache-mib`, 2026-12-15 lead).** Already in `b13099`, never tried (C13 wrongly called it fork-only). Reported ~2× decode on an 8 GB laptop with 96 GB RAM; open question is long-prompt prefill at `-ncmoe 40` on our 15.2 GB. Run Gemini's 6-run matrix on UD-IQ2_XXS with `--fit off` (baseline; `-ncmoe 40` + cache 2800 / 3600; cpu-share 0.5; `-ncmoe 32` + 1600; best + MTP `--spec-draft-n-max 2`), tg/pp at depth 0 and 16K, peak VRAM, shared-memory spill, disk read. Keep only if ≥15 % tg at depth 0 or ≥20 % at 16K with no spill. Then, optional: Unbound `i1-IQ2_XXS` on the Thai tasks + receipts (language-mixing fix); UD-IQ3_XXS only if the cache cuts disk reads. Q4 is out (~20 GB). Sources: [community-leads.md](community-leads.md) § Expert cache lead; matrix in `.tmp/agy_moecache_consult.md` (untracked).
 - **Grounding (tool/document over training knowledge):** compare `--grounding-prompt` off vs on per model. If a strict prompt keeps a model grounded, consider a small local RAG/web-lookup setup (search tool + doc folder) for the daily driver; if not, try reasoning-on and quote-the-source answers first. Separate project; don't build before the numbers.
 - **LLT power preset:** retest the long tasks on a performance preset while plugged in (owner's click).

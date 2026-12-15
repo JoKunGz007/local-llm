@@ -18,7 +18,7 @@ what the numbers mean. Details and raw figures are in each experiment's `PLAN.md
 
 ## Hardware (read 2026-09-30)
 - Lenovo 82RD, Ryzen 7 6800H (8C/16T), 15.2 GB RAM, Windows 11 Home
-- RTX 3070 Laptop, **8 GB VRAM**, driver 546.92
+- RTX 3070 Laptop, **8 GB VRAM**, driver 621.47 (546.92 until 2026-12-15)
 - 8 GB fits a ~3B vision-language model at full precision, or a ~7B one at about 4-bit.
 
 ## Layout

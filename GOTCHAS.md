@@ -81,6 +81,7 @@ is. If a GPU run ever disagrees with CPU, upgrade that one package first. The in
 - **Check:** Inspect `.server.log` for `failed to fit params to free device memory` and verify `tg` tok/s stays near the `llama-bench` baseline.
 
 ## CUDA 12.4 `nvcc` PTX 8.4 rejected by NVIDIA driver 546.92 (CUDA 12.3) (2026-12-10)
+> Update 2026-12-15: driver is now 621.47 (CUDA 13.5), so this applies only on an older driver.
 - **Symptom:** Rust/CUDA driver-API binaries built with CUDA Toolkit `12.4.1` (`AmaFloat`) fail at runtime with `DriverError(CUDA_ERROR_UNSUPPORTED_PTX_VERSION, "the provided PTX was compiled with an unsupported toolchain.")`, or exit `-1073741515` (`0xC0000135`) if CUDA DLLs aren't on `PATH`.
 - **Cause:** `nvcc 12.4` stamps generated `.ptx` with `.version 8.4`, whereas driver `546.92` supports up to CUDA `12.3` (PTX `8.3`). Separately, dynamically linked `cudarc` binaries need `CUDA\v12.4\bin` on `PATH` at launch.
 - **Avoid:** In `build.rs`, rewrite `.version 8.4` → `.version 8.3` in emitted `.ptx` files (or compile `sm_86` `.cubin`s directly), and prepend `C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.4\bin` to `$env:PATH` before running binaries.
