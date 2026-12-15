@@ -228,3 +228,12 @@ prune and the UD-IQ2_XXS baseline; adopt if the mean pass is within 0.5 task of 
 no shared-memory spill and the D-017 speed or disk-read bar met; try 216 experts only if perplexity is over +5 % or
 the mean drops more than 1.5 tasks. Strata is closed; its `--ple-io direct` idea (bypass the page cache for the
 per-layer embedding shard) is worth a look only if pruned long runs still thrash RAM.
+
+## D-022 · 2026-12-15 · Qwen4 is the coding/tools model; Thai quality may drop in a prune
+Why: the owner (2026-12-15) needs Qwen4 mainly for coding and tools; Thai tasks are small or none, the finance app's
+Thai goes through image/OCR models (thai-ocr), and Thai wording can use another model. Web check the same day found
+ready-made expert-pruned Qwen4-35B-A3B GGUFs (jianghu03 224 experts, imatrix-scored, MTP kept; anik-jha REAP50 128
+experts, 10 GB and 12.5 GB; others unopened), and English-calibrated REAP is known to hurt other languages most.
+How: for D-017/D-021, calibrate on code, tool JSON and English only; the adopt bar drops "no Thai drop" and keeps
+coding + tool tasks, no shared-memory spill and the speed or disk-read bar. Try ready-made prunes locally before any
+Colab spend; Colab only if a prune has to be re-quantised from BF16.
