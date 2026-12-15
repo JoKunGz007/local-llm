@@ -10,6 +10,7 @@ data/
 
 # Models and environments
 bin/
+packs/
 models/
 .venv/
 __pycache__/

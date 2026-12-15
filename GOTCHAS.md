@@ -173,7 +173,8 @@ minute, and moving its window onto the Mi Monitor (11:06) did not pull it back. 
 Steam and LINE with the laptop as main, dGPU use fell from ~1,000 to ~620 MiB. Apps keep their adapter until they
 restart. `tools/set-main-display.ps1` switches the main display (DISPLAY1 laptop, DISPLAY6 Mi Monitor). For the most free VRAM on a long run: laptop panel as main
 display, `llm-gpu-mode.ps1 on`, restart the listed apps. Left as is, desktop apps hold about 1 GB; the 621.47
-baseline (44.2 tok/s) was measured that way.
+baseline (44.2 tok/s) was measured that way. The main-display switch plus restarts is the lever; what
+`llm-gpu-mode.ps1` adds on top is unmeasured, so leave it off unless a run proves it helps.
 
 ## `--moe-cache-mib` speed needs llama-server, and MTP probes need real prompts (2026-12-15)
 - **Symptom:** `llama-bench` in `b13099` rejects `--moe-cache-mib`; through `bench_speed.py`, MTP showed 26 tok/s at depth 0 but 50 at 16K (draft acceptance 0.35 vs 0.94).
