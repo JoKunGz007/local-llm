@@ -216,3 +216,15 @@ Also: D-011's rejection of the USB-C video test no longer holds. The owner is ge
 (2026-12-15) to check whether that port drives the Mi Monitor from the iGPU (`D:\Projects\legion\display-gpu.md`).
 Until then the VRAM lever is the main-display switch (GOTCHAS).
 Evidence: `out/strata_iq2xxs_{short,long}.json`, `models/strata-iq2xxs/status.log` (gitignored).
+
+## D-021 · 2026-12-15 · Score the Colab pruned quant over several runs, not one greedy pass
+Why: D-020's 18 vs 16 on identical weights is four task flips both ways (Strata lost `hc_expr_eval`, `hc_csv_quoted`,
+`ht_ambiguous`, won `hc_iso_duration`; exact McNemar p = 0.625), so a single temperature-0 pass on 23 tasks can swing
+2 tasks from numeric-path noise alone. D-017's single-run bar (≥ 18/23, no Thai/tool drop) could reject a good prune.
+Gemini Neon consult (`.tmp/agy_strata_d020_consult.md`), flips checked against the JSONs by Claude.
+How: for the D-017 prune, (1) Colab gate before downloading: held-out perplexity on a mixed Thai/code/tool/English set
+within +5 % of UD-IQ2_XXS; (2) locally, one greedy pass plus 3 seeds at temperature 0.25 on the short set, for both the
+prune and the UD-IQ2_XXS baseline; adopt if the mean pass is within 0.5 task of baseline (Thai and tools too), with
+no shared-memory spill and the D-017 speed or disk-read bar met; try 216 experts only if perplexity is over +5 % or
+the mean drops more than 1.5 tasks. Strata is closed; its `--ple-io direct` idea (bypass the page cache for the
+per-layer embedding shard) is worth a look only if pruned long runs still thrash RAM.

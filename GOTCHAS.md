@@ -112,7 +112,8 @@ is. If a GPU run ever disagrees with CPU, upgrade that one package first. The in
   Pure dGPU mode would be worse: every app and the desktop would then render there. Compute speed is unaffected either way.
 - **Avoid:** before a big-context or ceiling run, `tools/llm-gpu-mode.ps1 on` (sets those apps to Power saving / iGPU),
   restart the apps it lists, and run `off` afterwards (restores the earlier preferences). Run it from a normal terminal:
-  the Claude app's shell sees a private copy of HKCU, so writes from there don't reach other apps.
+  the Claude app's shell sees a private copy of HKCU, so writes from there don't reach other apps. The app's
+  Terminal panel runs the owner's real shell, so Claude can run it there (`run_in_terminal`) instead.
 - **Check:** `tools/llm-gpu-mode.ps1 status` (VRAM used + apps still on the dGPU). Not yet measured: how much VRAM a
   full restart actually frees.
 
