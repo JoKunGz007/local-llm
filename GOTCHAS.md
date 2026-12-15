@@ -186,3 +186,11 @@ baseline (44.2 tok/s) was measured that way.
 - **Cause:** 5.1 reads BOM-less UTF-8 as the ANSI code page, and `-Encoding utf8` writes a BOM.
 - **Avoid:** edit docs with the Edit tool or a Bash heredoc, not PowerShell read-modify-write. `Add-Content -Encoding utf8` appending ASCII-safe text was fine.
 - **Verify:** `git diff --stat` shows only the lines you meant; `head -c3 <file> | od -An -tx1` is not `ef bb bf`.
+
+## Strata app on Windows: engine, tokenizer, and the GGUF allow-list (2026-12-15)
+- The app finds no engine until the package sits at `%LOCALAPPDATA%\Strata\components\shapes\q4_lite\engine\<version>-windows-x86_64-cuda-cuda12\`
+  (`strata update` would download 0.1.73 cuda13 instead of our 0.1.79 q4_lite).
+- The Compact `.strata` download has no tokenizer: put the four HF files (`tokenizer.json`, `tokenizer_config.json`, `chat_template.jinja`,
+  `generation_config.json` from `strata-engine/Qwen4-35B-A3B-Strata/tokenizer/`) in `models/strata/tokenizer/`; setup converts them into `packs/` (gitignored).
+- `strata launch --model-path` only takes the GGUF builds in `qwen4_family.GGUF_BUILDS` (no UD-IQ2_XXS); run the split/pack tools and `serve.server` by hand instead.
+- `strata-desktop.exe --help` starts the app's host, not help. The CLI is `control\bin\strata.cmd`; stop a server with `strata launch --stop`.
