@@ -90,6 +90,7 @@ How: `experiments/llm-capability/` runs in two phases — Phase 1 establishes th
 Runtime: portable `llama.cpp` (`b13099`, CUDA 12.4 build, with Vulkan as fallback if CUDA 12.4 fails on driver `546.92`) in `bin/llama-cpp/`, weights in `models/gguf/`. Chosen over Ollama/LM Studio for reproducible low-level measurements without background services.
 
 ## D-010 · 2026-12-10 · Local LLM daily-driver choices on 8 GB RTX 3070
+> Update 2026-12-15: `experiments/llm-capability/PLAN.md` § Daily-driver now leads with Qwen4-35B-A3B UD-IQ2_XXS (hard eval v2.1, D-013–D-015); the picks below follow it.
 > Update 2026-12-10: Passing `-np 1` (single slot) lets `gemma-4-12b-it-IQ4_XS` run `--ctx 32768` cleanly (`9/9` NIAH up to `31.5K` at `562–1060 tok/s` pp and `33.5–38.4 tok/s` tg; `experiments/llm-capability/out/niah_gemma-4-12b-it-IQ4_XS_kvq8_0_np1_32k.json`), lifting the `16K` ceiling for single-user daily driving.
 > Update 2026-12-10: Passing `-np 1` also lets `Qwen3.5-9B-UD-Q4_K_XL` run `--ctx 65536` cleanly (`9/9` NIAH up to `63.5K` at `1,625–1,859 tok/s` pp and `33.8–50.5 tok/s` tg; `experiments/llm-capability/out/niah_Qwen3.5-9B-UD-Q4_K_XL_kvq8_0_np1_64k.json`).
 > Update 2026-12-10: `gemma-4-E2B-it-Q4_K_M.gguf` (`3,789 MiB` peak VRAM up to `32K`, `88.4–133.4 tok/s` tg, **17/18** capability w/ `5/5` tools & `4/4` Thai, `9/9` `32K` NIAH; `experiments/llm-capability/lossless-formats.md`) beats `Qwen3.5-4B-Q4_K_M` as the lighter, faster, higher-scoring multitasking companion (and beats lossless `gemma-4-E2B-it-AmaFloat` on VRAM, speed, and score).

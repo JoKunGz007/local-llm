@@ -1,4 +1,6 @@
-# Hard eval (`bench_hard.py`) — spec
+# Hard eval (`bench_hard.py`) — spec and results
+
+Status: current, checked 2026-12-15 (v2.1 is the baseline; the v2 and v1 sections are history)
 
 Why: the 18-task `bench_cap.py` suite is at its ceiling (16–18/18 for most models), so it can't tell
 Gemma 4 12B IQ4_XS apart from Qwen4-35B-A3B IQ2_XXS. This suite is harder, scored in code (no LLM
@@ -327,7 +329,7 @@ dated memos / changelogs / staff records plus generated filler, sized by `--long
   | Qwen3.5-4B Q4_K_M (q8_0 KV) | 12/17 | 1/4 | 3/4 | 3/3 | 5/6 | 220 s | 79.7 |
   | Gemma 4 12B IQ4_XS (q8_0 KV) | 12/17 | 1/4 | 4/4 | 3/3 | 4/6 | 1,946 s | 33.5 |
   | Qwen4-35B-A3B UD-IQ2_XXS, `-ncmoe 28` (q4_0 KV) | **15/17** | 2/4 | 4/4 | 3/3 | **6/6** | 702 s | 26.4 |
-| same + `--spec-type draft-mtp` | **16/17** | 3/4 | 4/4 | 3/3 | **6/6** | 892 s | 40.9 |
+  | same + `--spec-type draft-mtp` | **16/17** | 3/4 | 4/4 | 3/3 | **6/6** | 892 s | 40.9 |
 
   Gemma's long tasks took 142–594 s each (Qwen4: 45–199 s), far slower than its earlier 32K NIAH
   prefill, so it probably spilled into WDDM shared memory here; its wall time is suspect, not its
@@ -370,8 +372,7 @@ dated memos / changelogs / staff records plus generated filler, sized by `--long
   Moving two more layers of experts to the CPU puts more weight in RAM, so paging got worse;
   `--cache-ram 0` did not offset it. The best long-prompt setup is still MTP off at `-ncmoe 28`. The
   next thing to try goes the other way: fewer CPU experts (lower `-ncmoe`) paid for with a shorter
-  context (16K) or `-ub 1024`. Next: repeat the long tasks with heavy apps closed and
-  RAM logged, MTP on vs off back to back.
+  context (16K) or `-ub 1024`. Done next: the tuning batch below, then the clean re-check in § v2 results.
 
 - Tuning batch, 16K long tasks only (`--long-tokens 16000 --ctx 18432`, MTP off unless noted), 2026-12-13
   evening. Downloads paused, but two subagents (CPU only) ran at the same time and squeezed RAM (minimum
@@ -387,9 +388,9 @@ dated memos / changelogs / staff records plus generated filler, sized by `--long
 
   Nothing beat the control by more than ~5 %. `-ncmoe 24` was 6 s faster with less disk read; `-ub 1024`
   and tuned MTP were slower, and tuned MTP left only ~400 MiB of VRAM spare. **Conclusion:** keep
-  `-ncmoe 28`, MTP off for long prompts; flag tuning is exhausted on this RAM, so only more RAM (or a
+  `-ncmoe 28`, MTP off for long prompts (superseded: the clean re-check in § v2 results moved long prompts to `-ncmoe 24`, D-013); flag tuning is exhausted on this RAM, so only more RAM (or a
   smaller model) would fix long-context speed.
 
-## Check before use
+## Check before use (v1; done 2026-12-13, see the first real run above)
 `--self-test` passes; then one real run on Qwen3.5-4B (cheap) to see the loop and long-prompt sizing
 work. Expected: harder than `bench_cap.py`, so small models should land well below 14/14.

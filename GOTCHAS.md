@@ -78,13 +78,13 @@ is. If a GPU run ever disagrees with CPU, upgrade that one package first. The in
 - **Symptom:** `llama-server` logs `common_fit_params: failed to fit params to free device memory: n_gpu_layers already set by user to 99, abort`, does not crash with CUDA OOM, and instead runs ~4–10× slower (e.g. `gemma-4-12b-it-IQ4_XS` at `--ctx 32768` dropped from `~43 tok/s` to `11.8 tok/s` gen and `75 tok/s` pp, timing out on 16K prompts).
 - **Cause:** Windows WDDM pages excess VRAM allocations into shared system RAM when weights + KV cache + compute buffer exceed ~8 GB VRAM (especially with `llama-server`'s default `n_slots = 4`).
 - **Avoid:** Cap `-c` to what fits in dedicated VRAM (e.g. `-c 16384` for `gemma-4-12b-it-IQ4_XS` with default `n_slots = 4`), pass `-np 1` (single slot, which lets `gemma-4-12b-it-IQ4_XS` run `--ctx 32768` at `562–1060 tok/s` pp and `33.5–38.4 tok/s` tg with `9/9` NIAH), lower `-ngl`, or set NVIDIA Control Panel `Program Settings → CUDA - Sysmem Fallback Policy → Prefer No Sysmem Fallback` on `bin/llama-cpp/llama-server.exe` and `bin/amafloat-src/target/release/amafloat-{serve,run}.exe` so VRAM overflow fails fast instead of silently paging into host RAM.
+- **Check:** Inspect `.server.log` for `failed to fit params to free device memory` and verify `tg` tok/s stays near the `llama-bench` baseline.
 
 ## CUDA 12.4 `nvcc` PTX 8.4 rejected by NVIDIA driver 546.92 (CUDA 12.3) (2026-12-10)
 - **Symptom:** Rust/CUDA driver-API binaries built with CUDA Toolkit `12.4.1` (`AmaFloat`) fail at runtime with `DriverError(CUDA_ERROR_UNSUPPORTED_PTX_VERSION, "the provided PTX was compiled with an unsupported toolchain.")`, or exit `-1073741515` (`0xC0000135`) if CUDA DLLs aren't on `PATH`.
 - **Cause:** `nvcc 12.4` stamps generated `.ptx` with `.version 8.4`, whereas driver `546.92` supports up to CUDA `12.3` (PTX `8.3`). Separately, dynamically linked `cudarc` binaries need `CUDA\v12.4\bin` on `PATH` at launch.
 - **Avoid:** In `build.rs`, rewrite `.version 8.4` → `.version 8.3` in emitted `.ptx` files (or compile `sm_86` `.cubin`s directly), and prepend `C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.4\bin` to `$env:PATH` before running binaries.
 - **Verify:** `gemv-bench.exe` runs cleanly on the RTX 3070 Laptop GPU (`417.3 GB/s` on `512 MiB` reads).
-- **Check:** Inspect `.server.log` for `failed to fit params to free device memory` and verify `tg` tok/s stays near the `llama-bench` baseline.
 
 ## Vulkan IQ4_XS and Q11B/Q12H token generation is ~5–8× slower than CUDA (2026-12-10)
 - **Symptom:** On `q12h` Vulkan (`Vulkan0`), `gemma-4-12b-it-IQ4_XS` generates at `8.9–9.1 tok/s` (`6,824 MiB` VRAM, no spill) vs `42.9–47.0 tok/s` on CUDA `b13099`, and `Qwen3.5-4B-Lossless-Q12H-Q11B` generates at `9.0–9.2 tok/s` (`7,216 MiB` VRAM) vs `71–77 tok/s` Vulkan / `93–98 tok/s` CUDA on `Q4_K_M`. Meanwhile `Qwen3.5-9B-UD-Q4_K_XL` holds `39.0–47.6 tok/s` on Vulkan vs `43.1–57.4 tok/s` on CUDA.
@@ -140,7 +140,7 @@ is. If a GPU run ever disagrees with CPU, upgrade that one package first. The in
 ## `bench_hard.py`: never index `TASKS` by position; hidden-test helpers use `_ht_` (2026-12-13)
 Inserting tasks silently broke a self-test check that used `TASKS[4]`; look tasks up by id. Hidden-test
 code is appended after the model's code in one namespace, so helpers named like `_bad` can be overridden by
-a candidate; new suites use the `_ht_` prefix. Result files: v2 default names start `hard_v2_` (plus `_gp`
+a candidate; new suites use the `_ht_` prefix. Result files: v2.1 default names start `hard_v2.1_` (v2: `hard_v2_`; plus `_gp`
 with `--grounding-prompt`), and an existing file is not overwritten without `--overwrite`.
 
 ## PIL here has no raqm: Thai stacked marks drop in rendered images (2026-12-14)
@@ -159,4 +159,6 @@ itself. Other scripts reusing `build_server_cmd` won't load vision unless they d
 - **Qwen-VL projectors:** default cap 2,116 tokens, but phone screenshots already sit below it (~1,770), so raising
   `--image-max-tokens` changes nothing; `--image-min-tokens 4096` forces upscaling (slip dates 15 → 27/36).
 - Check the server log's `prompt processing, n_tokens =` line to see what an image really cost.
-- From Git Bash, `agy -p "/usage"` is mangled into a path (MSYS); run it from PowerShell.
+
+## `agy -p "/usage"` from Git Bash
+MSYS mangles the `/usage` argument into a path; run it from PowerShell.

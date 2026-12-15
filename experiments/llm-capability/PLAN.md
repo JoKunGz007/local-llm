@@ -1,6 +1,6 @@
 # LLM Capability: how capable is this laptop for running local LLMs?
 
-Started 2026-12-09 (D-009). Finance-app experiments (`categorise`, `thai-ocr` follow-ups) are paused.
+Started 2026-12-09 (D-009), pausing the finance-app experiments; since D-014 / D-015 the thai-ocr round is next, `categorise` stays paused.
 
 ## The question
 How capable is this laptop for running local LLMs — first the **hardware ceiling** (model size, quantization, context length, tok/s, VRAM, and the CPU-offload cliff), then **capability** on the models that fit comfortably (coding & debugging, structured JSON & tool calling, general reasoning, and Thai / Thai-English)?
@@ -169,7 +169,7 @@ Always enable Flash Attention (`-fa on`) and `q8_0` KV cache (`-ctk q8_0 -ctv q8
 - A concrete recommendation of which model(s) and settings to use as a daily driver on this laptop.
 
 ## Active follow-up
-- Lossless BF16 weight & KV-cache evaluation (`q12h`/`Q11B`/`Q12KV` + `AmaFloat` CUDA/Vulkan): tracked in [lossless-formats.md](lossless-formats.md).
+- Lossless BF16 weight & KV-cache evaluation (`q12h`/`Q11B`/`Q12KV` + `AmaFloat` CUDA/Vulkan): tracked in [lossless-formats.md](lossless-formats.md); paused since 2026-12-10 (that file also logs the later E4B and Qwen4 runs).
 
 ## Later (backlog, owner OK per item)
 - **Eval v2.1 run** (2026-12-14): results in [hard-eval.md](hard-eval.md) § v2.1 results. MTP drop item closed (contention from downloads: 48.6 vs 35.8 tok/s with them idle).

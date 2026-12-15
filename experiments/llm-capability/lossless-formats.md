@@ -1,6 +1,6 @@
 # Lossless BF16 / KV-Cache Format Evaluation
 
-Status: in progress, checked 2026-12-10
+Status: current, checked 2026-12-15 (lossless formats paused since 2026-12-10; § 2's later entries log the E4B and Qwen4 runs)
 
 Follow-up inside [llm-capability](PLAN.md) testing whether lossless BF16 weight compression (`q12h`/`Q11B` and `AmaFloat`) or lossless KV-cache compression (`Q12KV`, `--kvz`) improves VRAM fit or speed on the 8 GB RTX 3070 Laptop GPU (`sm_86`, driver `546.92`).
 
@@ -82,14 +82,14 @@ Follow-up inside [llm-capability](PLAN.md) testing whether lossless BF16 weight 
   | 26 | 30.4 | 29.9 | 28.3 | 26.1 | 743 | 7,171 MiB |
   | 24 | 32.0 | 31.5 | 29.9 | 25.5 | 743 | 7,621 MiB |
 
-  JSON: `out/qwen4-iq2xxs_sweep_ncmoe{28,26,24}.json`. Not monotonic in `-ncmoe` (more experts on GPU should be faster, and the depth-0 probe got 40.8 at 22), so run order / heat probably matters: the laptop GPU was at 72 °C right after. Until an interleaved repeat says otherwise, **`ncmoe 28`** is the working choice: fastest here and ~1.4 GB VRAM headroom at 32K. At 32K it decodes slower than Gemma 4 12B IQ4_XS (33.5–38.4) and Qwen3.5-9B (43.1), so Qwen4 has to win on quality (hard eval, [hard-eval.md](hard-eval.md)).
+  JSON: `out/qwen4-iq2xxs_sweep_ncmoe{28,26,24}.json`. Not monotonic in `-ncmoe` (more experts on GPU should be faster, and the depth-0 probe got 40.8 at 22), so run order / heat probably matters: the laptop GPU was at 72 °C right after. Until an interleaved repeat says otherwise, **`ncmoe 28`** is the working choice: fastest here and ~1.4 GB VRAM headroom at 32K (later: short prompts stay at 28 + MTP, long prompts moved to 24, D-013). At 32K it decodes slower than Gemma 4 12B IQ4_XS (33.5–38.4) and Qwen3.5-9B (43.1), so Qwen4 has to win on quality (hard eval, [hard-eval.md](hard-eval.md)).
 
-## Pending Downloads & Next Benchmarks
+## Downloads & benchmark status
 - **Verified & benchmarked:** `#7` `gemma-4-E2B-it-Q4_K_M.gguf` (`2.89 GiB`); `NVIDIA-Nemotron-3.5-Bolt-E4B-UD-Q4_K_XL.gguf` & `gemma-4-E4B-it-Q4_K_M.gguf` (2026-12-13, above).
-- **Benchmarked 2026-12-13:** `Qwen4-35B-A3B-UD-IQ2_XXS` (`11.06 GiB` + `10.73 GiB`) — probe and depth sweep above, hard eval in [hard-eval.md](hard-eval.md). Flags: `--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU -ncmoe 28 -ctk q4_0 -ctv q4_0`, after `tools/llm-gpu-mode.ps1 on` and closing heavy apps.
-- **Downloaded, verified (SHA-256) in `fetchbox`, not yet benchmarked (2026-12-13):**
+- **Benchmarked 2026-12-13:** `Qwen4-35B-A3B-UD-IQ2_XXS` (`11.06 GiB` + `10.73 GiB`) — probe and depth sweep above, hard eval in [hard-eval.md](hard-eval.md). Flags: `--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU -ncmoe 28 -ctk q4_0 -ctv q4_0` (long prompts `-ncmoe 24`, D-013), after `tools/llm-gpu-mode.ps1 on` and closing heavy apps.
+- **Downloaded, verified (SHA-256) in `fetchbox` (2026-12-13); Swift and the drafter since benchmarked on eval v2 / v2.1 (D-013, D-014):**
   - `Swift-Qwen4-35B-A3B-IQ2_XXS` (`models/gguf/Swift-Qwen4-35B-A3B-IQ2_XXS/`; part 2 is a hardlink to the identical Unsloth n-gram shard).
   - `sagittarius-a` DFlash2 drafter `models/gguf/drafters/Qwen4-35B-A3B-DFlash2-MXFP4.gguf` (`211 MiB`).
   - Strata `0.2.30` installer + `strata-q4-lite-0.1.79` CUDA 12 engine (`bin/strata/`, not installed).
-- **Downloading in `fetchbox` (queued 2026-12-13):** `#16` Strata `Qwen4-35B-A3B-Compact.strata` (11.49 GB) and `#17` `Qwen4-35B-A3B-PLE-Q4.gguf` (11.52 GB; a different file from Unsloth's table shard, so no hardlink) into `models/strata/`, from `strata-engine/Qwen4-35B-A3B-Strata`; `#18` Unsloth `mmproj-F16.gguf` (899 MB, vision for Qwen4) into `models/gguf/Qwen4-35B-A3B-UD-IQ2_XXS/`.
+- **Downloaded (queued in `fetchbox` 2026-12-13; on disk 2026-12-15):** `#16` Strata `Qwen4-35B-A3B-Compact.strata` (11.49 GB) and `#17` `Qwen4-35B-A3B-PLE-Q4.gguf` (11.52 GB; a different file from Unsloth's table shard, so no hardlink) into `models/strata/`, from `strata-engine/Qwen4-35B-A3B-Strata`; `#18` Unsloth `mmproj-F16.gguf` (899 MB, vision for Qwen4) into `models/gguf/Qwen4-35B-A3B-UD-IQ2_XXS/` (used for the Qwen4 vision runs, [hard-eval.md](hard-eval.md)). The Strata test waits for the driver update ([PLAN.md](PLAN.md) § Later).
 - Test queue and engine options: [community-leads.md](community-leads.md).
