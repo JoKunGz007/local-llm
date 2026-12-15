@@ -182,3 +182,23 @@ task data (never the eval sets), quantised to the UD-IQ2_XXS mix. Adopt only wit
 Thai/tool drop, and ≥ +15 % tg or ≥ 50 % less long-prompt disk read; one retry at 216 experts if 192 drops below 17/23.
 MTP speed probes switch to the chat endpoint with realistic prompts.
 Evidence: `out/moecache_status.log`, `out/speed_*.json` (gitignored), `.tmp/agy_cache_quant_consult.md`.
+
+## D-018 · 2026-12-15 · Use `-b/-ub 2048` for Qwen4 UD-IQ2_XXS runs
+Why: `bench_speed.py --batch` probe at `-ncmoe 24` (depth 16K): pp 934 → 1,780 tok/s at 2048 (4096: 1,829, but shared
+memory 349 → 430 MiB and ~240 MiB VRAM left); tg unchanged (~38 tok/s); peak VRAM 7,179 → 7,755 MiB; disk read per prompt
+about the same, so the gain is bigger GPU batches, not fewer expert reads (AmaFloat's grouped prefill doesn't carry over
+through this knob). Long tasks (`bench_hard --only long`, same config): 8/8 in 187.3 s vs 8/8 in 363.7 s at 512.
+How: pass `--batch 2048` to `bench_hard` / `bench_speed` / `bench_cap` for Qwen4 from now on; recheck VRAM headroom
+when combining with `-ncmoe 28` + MTP (D-015), which was not tested here.
+Evidence: `out/speed_ub*.json`, `out/batch_status.log`, `out/ub2048_q4_long.json` (gitignored).
+
+## D-019 · 2026-12-15 · Strata Compact does not replace llama.cpp UD-IQ2_XXS
+Why: Strata 0.2.30 app + q4_lite engine 0.1.79, Compact pack (2.13 bpw), 32K, MTP/drafting/thinking off, `--tune skip`,
+same `bench_hard` short set through `--base-url` (temperature 0, same max_tokens): **14/23** vs 18/23 (coding 2/9 vs 6/9,
+tools 6/7 vs 7/7, Thai 2/3 both, grounding 4/4 vs 3/4); mean decode 48.7 vs 44.2 tok/s. Three coding answers had
+syntax errors; an echo test reproduced nested brackets exactly, so the tokenizer is not at fault: it is the 2-bit pack.
+Gemini Neon's fairness checklist (`.tmp/agy_audio_strata_consult.md`) holds for this run.
+How: D-015 stays. Strata's larger packs (Balanced 22.6 GB) stream from NVMe on 16 GB RAM; retest only with more RAM.
+Setup notes: the app needs the engine copied to `%LOCALAPPDATA%\Strata\components\shapes\q4_lite\engine\0.1.79-windows-x86_64-cuda-cuda12\`
+and the four HF tokenizer files in `models/strata/tokenizer/` (the Compact download ships none).
+Evidence: `out/strata_compact_short.json` (gitignored).
