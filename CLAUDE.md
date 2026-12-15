@@ -18,7 +18,7 @@ Subagents do the heavy reading and settled edits, and never see real data conten
 answer-key second pass (D-006): review agents read screenshots via `second_pass.py`, write verdicts to
 gitignored `ground_truth/`, and report counts only.
 
-- **"Where is X"** → built-in `Explore`.
+- **"Where is X"** → user-level `explorer` (Haiku, read-only; claude-config D-029); `model: "sonnet"` when the answer must explain how the code works.
 - **"Why does X happen / does X hold"** (failed run, traceback, install/driver trouble, odd score) →
   `llm-investigator` (read-only, Opus, medium effort). Give one question, where to start, the answer needed.
 - **Settled implementation** → `llm-implementer` (Sonnet). Name the files, the change and the check.
