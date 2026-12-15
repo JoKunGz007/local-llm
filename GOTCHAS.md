@@ -196,3 +196,9 @@ baseline (44.2 tok/s) was measured that way. The main-display switch plus restar
   `generation_config.json` from `strata-engine/Qwen4-35B-A3B-Strata/tokenizer/`) in `models/strata/tokenizer/`; setup converts them into `packs/` (gitignored).
 - `strata launch --model-path` only takes the GGUF builds in `qwen4_family.GGUF_BUILDS` (no UD-IQ2_XXS); run the split/pack tools and `serve.server` by hand instead.
 - `strata-desktop.exe --help` starts the app's host, not help. The CLI is `control\bin\strata.cmd`; stop a server with `strata launch --stop`.
+
+## Speed numbers are invalid while RAM is full (2026-12-15)
+- Symptom: Qwen4 UD-IQ2_XXS short set gave 32.8 tok/s vs 44.2 on the same config; the laptop lagged.
+- Cause: with the Claude app (~1.4 GB), Edge, Discord and Spotify open, available RAM fell to ~90 MB; Windows paged ~60K pages/s and read ~250 MB/s from the NVMe, so mmapped experts were re-read. Scores are unaffected (18/23 again).
+- Avoid: treat such runs as quality-only; measure speed with heavy apps closed and `\Memory\Available MBytes` checked first. To see who holds dGPU VRAM, use the `\GPU Process Memory(*)\Dedicated Usage` counter split by `luid` (nvidia-smi shows N/A per process under WDDM).
+- Verify: `Get-Counter '\Memory\Available MBytes','\Memory\Pages/sec'` before and during a run.

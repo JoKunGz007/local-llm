@@ -171,6 +171,7 @@ which reads as a banned "web service"/"remote proxy" under the Colab FAQ.
 Evidence: owner in chat; Colab FAQ https://research.google.com/colaboratory/faq.html (secondhand on the full list).
 
 ## D-017 · 2026-12-15 · Drop `--moe-cache-mib` on 16 GB RAM; next Strata Compact, then a pruned custom quant on Colab
+> Update 2026-12-15: the Colab prune is parked; ready-made pruned GGUFs are tried locally first (D-022).
 Why: the 6-run matrix (`bench_speed.py`, `out/speed_*.json`) found no win. Best was cache 3600 at `-ncmoe 40`: +6 % tg at
 depth 0 (bar was +15 %), -6 % at 16K, prefill 240 vs 936 tok/s, disk read 21.7 vs 0.5 GB per 100 generated tokens.
 Moving every expert layer to mmapped host memory overflows ~15 GB RAM, and the cache only fills on decode, so prefill
@@ -218,6 +219,7 @@ Until then the VRAM lever is the main-display switch (GOTCHAS).
 Evidence: `out/strata_iq2xxs_{short,long}.json`, `models/strata-iq2xxs/status.log` (gitignored).
 
 ## D-021 · 2026-12-15 · Score the Colab pruned quant over several runs, not one greedy pass
+> Update 2026-12-15: "Thai too" dropped from the adopt bar; multi-run scoring applies to any prune, local or Colab (D-022).
 Why: D-020's 18 vs 16 on identical weights is four task flips both ways (Strata lost `hc_expr_eval`, `hc_csv_quoted`,
 `ht_ambiguous`, won `hc_iso_duration`; exact McNemar p = 0.625), so a single temperature-0 pass on 23 tasks can swing
 2 tasks from numeric-path noise alone. D-017's single-run bar (≥ 18/23, no Thai/tool drop) could reject a good prune.
