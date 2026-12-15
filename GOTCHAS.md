@@ -174,3 +174,15 @@ Steam and LINE with the laptop as main, dGPU use fell from ~1,000 to ~620 MiB. A
 restart. `tools/set-main-display.ps1` switches the main display (DISPLAY1 laptop, DISPLAY6 Mi Monitor). For the most free VRAM on a long run: laptop panel as main
 display, `llm-gpu-mode.ps1 on`, restart the listed apps. Left as is, desktop apps hold about 1 GB; the 621.47
 baseline (44.2 tok/s) was measured that way.
+
+## `--moe-cache-mib` speed needs llama-server, and MTP probes need real prompts (2026-12-15)
+- **Symptom:** `llama-bench` in `b13099` rejects `--moe-cache-mib`; through `bench_speed.py`, MTP showed 26 tok/s at depth 0 but 50 at 16K (draft acceptance 0.35 vs 0.94).
+- **Cause:** the flag exists only in `llama-server`. The probe sends raw `/completion` text with no chat template: an open "long essay" prompt is out of distribution for the MTP head, and repetitive 16K filler makes drafting trivially easy. Real tasks give 0.75–0.99.
+- **Avoid:** measure cache/offload flags with `bench_speed.py` (port 18081; via `bench_cap.build_server_cmd`, so `-fa on`, `-b/-ub 512` and `--reasoning-format deepseek` are always on). Judge MTP on chat-template prompts or `bench_hard.py`, not the raw probe. Compare cache runs with `base_nomtp`.
+- **Verify:** `out/speed_base_mtp.json` `draft_accept_mean` per depth.
+
+## PowerShell 5.1 `Get-Content -Raw | Set-Content` garbles UTF-8 docs (2026-12-15)
+- **Symptom:** a one-line edit to `CLAUDE.md` showed every line changed: em dashes became mojibake and a BOM appeared.
+- **Cause:** 5.1 reads BOM-less UTF-8 as the ANSI code page, and `-Encoding utf8` writes a BOM.
+- **Avoid:** edit docs with the Edit tool or a Bash heredoc, not PowerShell read-modify-write. `Add-Content -Encoding utf8` appending ASCII-safe text was fine.
+- **Verify:** `git diff --stat` shows only the lines you meant; `head -c3 <file> | od -An -tx1` is not `ef bb bf`.

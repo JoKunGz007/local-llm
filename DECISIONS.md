@@ -158,3 +158,27 @@ thai-ocr round; Strata and Basalt-Ampere wait for the driver update (`experiment
 `bench_cap.py --load-mode skip` omits `-lm` for forks without it.
 Evidence: `experiments/llm-capability/hard-eval.md` § QUASAR-QAT, § ik_llama.cpp, § Reddit "trunk matters";
 `out/qsr_*` (gitignored); `.tmp/agy_trunk_consult.md`.
+
+## D-016 · 2026-12-15 · Real data may go to the owner's Google Colab
+Why: the owner has Colab compute through Google AI Pro and said (2026-12-15) they are fine with their screenshots
+and OCR being uploaded there, so fine-tuning, custom quants and other jobs too big for 8 GB VRAM / 16 GB RAM can
+use real data.
+How: Colab under the owner's own account is the one exception to "real data stays local". It still never goes into
+commits, docs, chat replies or third-party services. Use it for occasional heavy jobs, not as a daily inference
+backend: 12 h session cap, cold start, GPUs "subject to availability". If a model has to be reached from the
+laptop, use Google's own `colab ssh` tunnel (Linux/macOS CLI, so WSL here), not a public cloudflared/ngrok tunnel,
+which reads as a banned "web service"/"remote proxy" under the Colab FAQ.
+Evidence: owner in chat; Colab FAQ https://research.google.com/colaboratory/faq.html (secondhand on the full list).
+
+## D-017 · 2026-12-15 · Drop `--moe-cache-mib` on 16 GB RAM; next Strata Compact, then a pruned custom quant on Colab
+Why: the 6-run matrix (`bench_speed.py`, `out/speed_*.json`) found no win. Best was cache 3600 at `-ncmoe 40`: +6 % tg at
+depth 0 (bar was +15 %), -6 % at 16K, prefill 240 vs 936 tok/s, disk read 21.7 vs 0.5 GB per 100 generated tokens.
+Moving every expert layer to mmapped host memory overflows ~15 GB RAM, and the cache only fills on decode, so prefill
+streams from NVMe. MTP acceptance in the probe (0.35 at depth 0, 0.94 at 16K) is a raw-`/completion` prompt artefact;
+real tasks give 0.75–0.99. Gemini Neon agrees (`.tmp/agy_cache_quant_consult.md`).
+How: D-015 stays (UD-IQ2_XXS, `-ncmoe 28` + MTP). Retest the cache only with more RAM. Next: (1) Strata Compact on the
+short set vs 18/23, quality first; (2) on Colab (D-016), REAP expert pruning 256 → 192 per layer + an imatrix from held-out
+task data (never the eval sets), quantised to the UD-IQ2_XXS mix. Adopt only with no shared-memory spill, ≥ 18/23 with no
+Thai/tool drop, and ≥ +15 % tg or ≥ 50 % less long-prompt disk read; one retry at 216 experts if 192 drops below 17/23.
+MTP speed probes switch to the chat endpoint with realistic prompts.
+Evidence: `out/moecache_status.log`, `out/speed_*.json` (gitignored), `.tmp/agy_cache_quant_consult.md`.

@@ -41,6 +41,21 @@ Cited by ID in [hard-eval.md](hard-eval.md) and `DECISIONS.md` (D-014, D-015), o
 | Unbound vs Unsloth Qwen4-35B-A3B, language mixing | Unbound Thai check | [r/LocalLLaMA 1ykl38p](https://www.reddit.com/r/LocalLLaMA/comments/1ykl38p/) |
 | Qwen4-35B-A3B on a 2020 OnePlus Nord (NVQ2 2-bit experts, 4 of 8 experts) | skip: custom engine; 4 experts costs IFEval 80→51 | [r/LocalLLaMA 1ykgrob](https://www.reddit.com/r/LocalLLaMA/comments/1ykgrob/) |
 | Anyone using 2B–4B models daily? / List of local LLMs to have | background only | [r/LocalLLM 1ykqjs8](https://www.reddit.com/r/LocalLLM/comments/1ykqjs8/), [r/LocalLLM 1ykvxse](https://www.reddit.com/r/LocalLLM/comments/1ykvxse/) |
+| I want to start using local LLM (beginner, RX 9070 XT) | background: LM Studio, ISTA-DASLab quants over Unsloth, Strata mentions | [r/LocalLLM 1ykjbn2](https://www.reddit.com/r/LocalLLM/comments/1ykjbn2/) |
+| Overtone: real-time music restoration models | audio, not LLM: skipped for products; R&D tools noted in `sound-enhancer/notes/audio-ml-tools.md` | [r/LocalLLaMA 1yjht1l](https://www.reddit.com/r/LocalLLaMA/comments/1yjht1l/) |
+| Strata on RTX 4070 Laptop 8 GB + 16 GB RAM: Compact 24–31 tok/s, `--mtp off`; Balanced streams from NVMe | Strata expectation for 16 GB RAM | [r/Qwen_AI 1ye2t2r](https://www.reddit.com/r/Qwen_AI/comments/1ye2t2r/) |
+| Strata 8 GB 50 tg / 700 pp; "half of Strata's speed is tuning" | Strata vs llama.cpp | [r/LocalLLaMA 1yfjwoa](https://www.reddit.com/r/LocalLLaMA/comments/1yfjwoa/) |
+| RTX 3070 laptop + 32 GB RAM, llama.cpp UD-Q4_K_XL 32 tok/s at 96K | same GPU, more RAM | [r/LocalLLaMA 1ycm5zt](https://www.reddit.com/r/LocalLLaMA/comments/1ycm5zt/) |
+| RTX 3070 8 GB + 64 GB RAM: Strata 119 vs llama.cpp ~64 tok/s | RAM is the limit | [r/LocalLLM 1yiqha8](https://www.reddit.com/r/LocalLLM/comments/1yiqha8/) |
+| 3060 Ti 8 GB + 64 GB RAM, Strata 58–90 tok/s | RAM is the limit | [r/LocalLLaMA 1yebxq8](https://www.reddit.com/r/LocalLLaMA/comments/1yebxq8/) |
+| Basalt `mixed-gpu` (3060 as expert peer behind a Blackwell card) | Basalt background | [r/LocalLLM 1xzsdme](https://www.reddit.com/r/LocalLLM/comments/1xzsdme/) |
+| I managed to fit Gemma 4 E2B into 4 GB of VRAM: [AmaFloat](https://github.com/AmaLS367/AmaFloat) (Apache-2.0), lossless BF16 codec (Huffman-coded exponent byte, ~67 % size) + own Rust/CUDA engine | no use for GGUF/IQ2 (BF16 only); its Qwen4 hot-expert VRAM cache (decayed counts, async copy, 89.8 % hits on an L40S with 38–45 GB host RAM) is a design reference | [r/LocalLLM 1yiwcj1](https://www.reddit.com/r/LocalLLM/comments/1yiwcj1/), [benchmarks](https://github.com/AmaLS367/AmaFloat/blob/master/docs/model-benchmarks.md), llama.cpp port claim [retransmit](https://github.com/mchowy-troll/retransmit) (unread) |
+
+**Strata / Basalt-Ampere check (2026-12-15).** Strata [niko1221/strata](https://github.com/niko1221/strata) 0.2.29, MIT, own engine:
+on 16 GB RAM only the Compact pack (2.13 bpw QAT, 11.6 GiB RAM) stays off the SSD; expect ~24–31 tok/s, below our 44.
+Basalt-Ampere [dunkman/Basalt-Ampere](https://github.com/dunkman/Basalt-Ampere) v0.7.2-ampere.1 (2026-12-11), community fork,
+tested only on a 3090 under Linux; every working Basalt report has 32–64 GB RAM. Order: Strata Compact (quality check vs 18/23)
+after the cache matrix; Basalt waits for an 8 GB RTX 30 report or more RAM. Also [ildargiv/basalt-3060-12gb](https://github.com/ildargiv/basalt-3060-12gb) (32 GB RAM minimum).
 
 **Expert cache lead (2026-12-15, untested here).** Upstream `b13099` has `--moe-cache-mib N` and `--moe-cache-cpu-share F`
 (`llama-server --help`), so C13's "fork-only" label was wrong for `--moe-cache-mib`. It caches hot experts of host-held
@@ -125,5 +140,7 @@ In order. Each one needs the RAM prep from the ceiling-test plan in [lossless-fo
 4. **Retrieval check:** `bench_niah.py` against each engine's OpenAI endpoint (`--base-url`), dense Q4_0 KV vs BasinKV if an engine offers it (C6 / C17).
 5. Swift-Qwen4-35B-A3B IQ2_XXS (downloaded 2026-12-13; tested reasoning off on eval v2: no gain, D-013; reasoning on: no gain, D-014; **done**): same baseline, comparing thinking tokens and wall time per `bench_cap.py` task (C34).
 6. Optional: Betelgeuse + `sagittarius-a` DFlash2 drafter (C10 / C12). The upstream half is done: `draft-dflash2` loads the drafter and is slower than `draft-mtp` on eval v2 (D-013); Betelgeuse itself is untried.
+
+7. **Optional: AmaFloat on a small dense model** (owner 2026-12-15: try ideas that suit other setups too). Lossless BF16 at ~67 % size lets a ~3–4B model run unquantised in 8 GB; compare against its Q4/Q8 GGUF on the categorise and thai-ocr sets (quality and tok/s). Check Windows build first (sm_75+, Rust/CUDA). Not for Qwen4-35B: its `.amaf` is 76 GB.
 
 Skip: Basalt / NVFP4 (Blackwell only), Pascal patches, Flash-Next (125B; too big for 15.2 GB RAM even when streamed), 512K–600K context profiles.

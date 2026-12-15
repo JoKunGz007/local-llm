@@ -5,6 +5,7 @@ Start at `README.md`, then the active experiment's `PLAN.md`.
 
 - **Real data stays local.** `data/` and every `out/` hold the owner's real screenshots and their OCR.
   Never put their content in a commit, doc, chat reply or screenshot. Report scores, not text.
+  Only exception: the owner's own Google Colab for heavy jobs (D-016).
 - **Keep bulky output out of context.** Scripts write raw results to files and print only a summary
   table. Run installs, model downloads and benchmarks in the background; read the tail of the log
   only if something fails.
