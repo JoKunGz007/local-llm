@@ -163,3 +163,14 @@ itself. Other scripts reusing `build_server_cmd` won't load vision unless they d
 
 ## `agy -p "/usage"` from Git Bash
 MSYS mangles the `/usage` argument into a path; run it from PowerShell.
+
+## Chromium apps follow the main display's GPU, not GPU mode (2026-12-15)
+The Mi Monitor on HDMI is wired to the RTX 3070. While it was the main display, Chromium/Electron apps (Discord,
+Edge, Bitwarden, Spotify, Steam web helper, WebView2) put their GPU process on the dGPU whatever their per-app
+"Power saving" preference said; Discord did so even minimized. With the laptop panel made the main display
+(Settings > Display > Make this my main display), a restarted Discord's GPU process stayed off `nvidia-smi` for a
+minute, and moving its window onto the Mi Monitor (11:06) did not pull it back. After restarting Edge, Spotify,
+Steam and LINE with the laptop as main, dGPU use fell from ~1,000 to ~620 MiB. Apps keep their adapter until they
+restart. `tools/set-main-display.ps1` switches the main display (DISPLAY1 laptop, DISPLAY6 Mi Monitor). For the most free VRAM on a long run: laptop panel as main
+display, `llm-gpu-mode.ps1 on`, restart the listed apps. Left as is, desktop apps hold about 1 GB; the 621.47
+baseline (44.2 tok/s) was measured that way.
