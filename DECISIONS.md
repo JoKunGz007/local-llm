@@ -202,3 +202,17 @@ How: D-015 stays. Strata's larger packs (Balanced 22.6 GB) stream from NVMe on 1
 Setup notes: the app needs the engine copied to `%LOCALAPPDATA%\Strata\components\shapes\q4_lite\engine\0.1.79-windows-x86_64-cuda-cuda12\`
 and the four HF tokenizer files in `models/strata/tokenizer/` (the Compact download ships none).
 Evidence: `out/strata_compact_short.json` (gitignored).
+
+## D-020 · 2026-12-15 · Strata's engine on our UD-IQ2_XXS does not replace llama.cpp
+Why: Strata 0.2.30 engine serving our `Qwen4-35B-A3B-UD-IQ2_XXS` (split + iq_pack, `.tmp/strata_iq2xxs.sh`, `--ram-keep-gib 4`)
+on the same `bench_hard` short set: **16/23** vs 18/23 (coding 5/9 vs 6/9, tools 6/7 vs 7/7, Thai 2/3 and grounding 3/4 both),
+mean decode 44.4 vs 44.2 tok/s. So the weights, not Strata's engine, set quality, and the engine adds no speed here.
+Its expert arena (12.67 GiB) did not fit in RAM, so cold experts came from mmap/SSD. Long set: the 16K tasks
+passed 4/4, but the 28K ones errored at once because the client ran with `--ctx 8192` (a script slip); not rerun,
+since the short set already misses the bar.
+How: D-015 and D-018 stay. No `STRATA_RAM_KEEP_GIB 2` rerun: speed parity on a quality loss gives it nothing to win.
+Retest Strata only with more RAM (owner plans no upgrade).
+Also: D-011's rejection of the USB-C video test no longer holds. The owner is getting a USB-C to DP cable
+(2026-12-15) to check whether that port drives the Mi Monitor from the iGPU (`D:\Projects\legion\display-gpu.md`).
+Until then the VRAM lever is the main-display switch (GOTCHAS).
+Evidence: `out/strata_iq2xxs_{short,long}.json`, `models/strata-iq2xxs/status.log` (gitignored).
