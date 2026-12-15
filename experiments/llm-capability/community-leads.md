@@ -141,6 +141,6 @@ In order. Each one needs the RAM prep from the ceiling-test plan in [lossless-fo
 5. Swift-Qwen4-35B-A3B IQ2_XXS (downloaded 2026-12-13; tested reasoning off on eval v2: no gain, D-013; reasoning on: no gain, D-014; **done**): same baseline, comparing thinking tokens and wall time per `bench_cap.py` task (C34).
 6. Optional: Betelgeuse + `sagittarius-a` DFlash2 drafter (C10 / C12). The upstream half is done: `draft-dflash2` loads the drafter and is slower than `draft-mtp` on eval v2 (D-013); Betelgeuse itself is untried.
 
-7. **Optional: AmaFloat on a small dense model** (owner 2026-12-15: try ideas that suit other setups too). Lossless BF16 at ~67 % size lets a ~3–4B model run unquantised in 8 GB; compare against its Q4/Q8 GGUF on the categorise and thai-ocr sets (quality and tok/s). Check Windows build first (sm_75+, Rust/CUDA). Not for Qwen4-35B: its `.amaf` is 76 GB.
+7. **AmaFloat on a small dense model: already done 2026-12-10.** On Gemma 4 E2B, Q4_K_M beat it on every axis (≈1.0–1.6 GiB less VRAM, 120.7 vs 73.4 tok/s, 4.5× prefill at 31.5K, 17/18 vs 12/14); see [lossless-formats.md](lossless-formats.md). Re-try only if AmaFloat ships a GGUF/llama.cpp path or a faster kernel. Not for Qwen4-35B: its `.amaf` is 76 GB.
 
 Skip: Basalt / NVFP4 (Blackwell only), Pascal patches, Flash-Next (125B; too big for 15.2 GB RAM even when streamed), 512K–600K context profiles.
