@@ -35,6 +35,20 @@ Cited by ID in [hard-eval.md](hard-eval.md) and `DECISIONS.md` (D-014, D-015), o
 | Basalt Flash-Next at 665 tok/s | Basalt (RTX 50 only) | [r/LocalLLaMA 1x223ai](https://www.reddit.com/r/LocalLLaMA/comments/1x223ai/) |
 | Is there a way to disable reasoning per request? | reasoning off | [r/LocalLLaMA 1ti3fvm](https://www.reddit.com/r/LocalLLaMA/comments/1ti3fvm/) |
 | (topic not recorded) | — | [r/LocalLLaMA 1sk6kst](https://www.reddit.com/r/LocalLLaMA/comments/1sk6kst/) |
+| How good are local LLMs these days? (3060 Ti 8 GB: Q4 ~40 tok/s, 48K q8 KV, "run their moe cache tuning script") | expert cache lead (below) | [r/LocalLLM 1ykl2te](https://www.reddit.com/r/LocalLLM/comments/1ykl2te/) |
+| Unbound vs Unsloth Qwen4-35B-A3B, language mixing | Unbound Thai check | [r/LocalLLaMA 1ykl38p](https://www.reddit.com/r/LocalLLaMA/comments/1ykl38p/) |
+| Qwen4-35B-A3B on a 2020 OnePlus Nord (NVQ2 2-bit experts, 4 of 8 experts) | skip: custom engine; 4 experts costs IFEval 80→51 | [r/LocalLLaMA 1ykgrob](https://www.reddit.com/r/LocalLLaMA/comments/1ykgrob/) |
+| Anyone using 2B–4B models daily? / List of local LLMs to have | background only | [r/LocalLLM 1ykqjs8](https://www.reddit.com/r/LocalLLM/comments/1ykqjs8/), [r/LocalLLM 1ykvxse](https://www.reddit.com/r/LocalLLM/comments/1ykvxse/) |
+
+**Expert cache lead (2026-12-15, untested here).** Upstream `b13099` has `--moe-cache-mib N` and `--moe-cache-cpu-share F`
+(`llama-server --help`), so C13's "fork-only" label was wrong for `--moe-cache-mib`. It caches hot experts of host-held
+layers in VRAM; only decode batches (≤32 tokens) fill it. Reports: RTX 5070 Laptop 8 GB, IQ2_XS, 96 GB RAM, `--n-cpu-moe 40
+--moe-cache-mib 3800` → 76 vs 36–42 tok/s decode, 96 % hit rate; a 2 GB cache already hit 87 %; `cpu-share 0.25` cost 8 tok/s
+([pepitedata part 1](https://pepitedata.com/llama-cpp-moe-tuning-8gb-gpu-part-1)). P5200 16 GB: +40–60 % decode, `auto` value refused
+on b13024, `scripts/moe-cache-tune.py` under-counts free VRAM with `-md` (issue #31911) and fails on a split table
+([llama.cpp discussion #33910](https://github.com/ggml-org/llama.cpp/discussions/33910)). Neither had 15 GB RAM; the open question is
+long-prompt prefill at `-ncmoe 40` with an mmapped trunk. Gemini Neon's 6-run matrix and stop rule: `.tmp/agy_moecache_consult.md`.
+Unbound now has a third-party `i1-IQ2_XXS` (22.7 GB with the PLE table, trunk size unchecked).
 
 The D-014 repeat-penalty post's ID wasn't kept.
 
