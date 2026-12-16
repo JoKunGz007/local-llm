@@ -202,3 +202,9 @@ baseline (44.2 tok/s) was measured that way. The main-display switch plus restar
 - Cause: with the Claude app (~1.4 GB), Edge, Discord and Spotify open, available RAM fell to ~90 MB; Windows paged ~60K pages/s and read ~250 MB/s from the NVMe, so mmapped experts were re-read. Scores are unaffected (18/23 again).
 - Avoid: treat such runs as quality-only; measure speed with heavy apps closed and `\Memory\Available MBytes` checked first. To see who holds dGPU VRAM, use the `\GPU Process Memory(*)\Dedicated Usage` counter split by `luid` (nvidia-smi shows N/A per process under WDDM).
 - Verify: `Get-Counter '\Memory\Available MBytes','\Memory\Pages/sec'` before and during a run.
+
+## Upstream `yanyu03` `prune_gguf.py` `GGML_TYPES` table truncates `IQ2_XXS`/`IQ2_XS`/`IQ3_XXS` (2026-12-16)
+- Symptom: slicing `UD-IQ2_XXS` shard 1 (`11.88 GB`) from 256 → 224 experts with upstream `yanyu03/qwen4-224-expert-prune`'s `prune_gguf.py` produced a `9.65 GB` file instead of `10.65 GB` (smaller than `11.88 * 224/256`).
+- Cause: upstream `GGML_TYPES` had wrong `type_size_bytes` for `IQ2_XXS` (`54` vs `66`), `IQ2_XS` (`66` vs `74`), `IQ3_XXS` (`74` vs `98`), and `IQ1_S` (`98` vs `50`) — unnoticed by upstream because they only sliced `UD-IQ4_XS`.
+- Avoid: use the corrected `GGML_TYPES` (`16: (256, 66)`, `17: (256, 74)`, `18: (256, 98)`, `19: (256, 50)`) and assert every source tensor's `tensor_nbytes(dims, ttype)` matches its actual `next_offset - offset` span (`< align` padding) before writing.
+- Verify: `prune_gguf_local.py` prints `verified all 911 source tensor byte spans against GGML_TYPES` and writes `10.65 GB` for 224E.
