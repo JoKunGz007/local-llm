@@ -1,6 +1,6 @@
 # Community leads — Qwen4-35B-A3B on small GPUs (Reddit, Dec 2026)
 
-Status: current, checked 2026-12-15
+Status: current, checked 2026-12-16
 
 Claims from six Reddit threads, checked three ways: Claude's reading, a Claude web-research agent (GitHub / Hugging Face pages), and Gemini Neon through `agy` (web search, three rounds until we agreed). Local evidence from this laptop wins over both.
 
@@ -50,6 +50,9 @@ Cited by ID in [hard-eval.md](hard-eval.md) and `DECISIONS.md` (D-014, D-015), o
 | 3060 Ti 8 GB + 64 GB RAM, Strata 58–90 tok/s | RAM is the limit | [r/LocalLLaMA 1yebxq8](https://www.reddit.com/r/LocalLLaMA/comments/1yebxq8/) |
 | Basalt `mixed-gpu` (3060 as expert peer behind a Blackwell card) | Basalt background | [r/LocalLLM 1xzsdme](https://www.reddit.com/r/LocalLLM/comments/1xzsdme/) |
 | I managed to fit Gemma 4 E2B into 4 GB of VRAM: [AmaFloat](https://github.com/AmaLS367/AmaFloat) (Apache-2.0), lossless BF16 codec (Huffman-coded exponent byte, ~67 % size) + own Rust/CUDA engine | no use for GGUF/IQ2 (BF16 only); its Qwen4 hot-expert VRAM cache (decayed counts, async copy, 89.8 % hits on an L40S with 38–45 GB host RAM) is a design reference | [r/LocalLLM 1yiwcj1](https://www.reddit.com/r/LocalLLM/comments/1yiwcj1/), [benchmarks](https://github.com/AmaLS367/AmaFloat/blob/master/docs/model-benchmarks.md), llama.cpp port claim [retransmit](https://github.com/mchowy-troll/retransmit) (unread) |
+| `nvidia/Qwen4-35B-NVFP4` · Hugging Face | Official NVIDIA ModelOpt NVFP4 quant (400–500+ tok/s on RTX 50 / Blackwell via Basalt/vLLM/SGLang). Skip on RTX 3070 Ampere 8 GB (no native NVFP4, too large) | [r/LocalLLaMA 1yljrqm](https://www.reddit.com/r/LocalLLaMA/comments/1yljrqm/nvidiaqwen435bnvfp4_hugging_face/), [nvidia/Qwen4-35B-NVFP4](https://huggingface.co/nvidia/Qwen4-35B-NVFP4) |
+| Engram tables can transfer across models (15× cheaper engram training) | Pretrained n-gram/engram tables transfer across models with a small per-model adapter. Background only (inference-only here; reinforces `--ple` shard modularity) | [r/LocalLLaMA 1ylj5qa](https://www.reddit.com/r/LocalLLaMA/comments/1ylj5qa/engram_tables_can_transfer_across_models_and/) |
+| Cool combo: Qwen4 35b + Kiwix/Wikipedia | Offline Wikipedia ZIM (no-pic via `zim-mcp` + `supergateway` for LLM tool calls; maxi via `kiwix-serve` for human links) + `llama-server` WebUI + strict citation prompt; saved for `PLAN.md` § Later Grounding/local-RAG | [r/LocalLLaMA 1ym0tr2](https://www.reddit.com/r/LocalLLaMA/comments/1ym0tr2/cool_combo_qwen4_35b_kiwixwikipedia/) |
 
 **Strata / Basalt-Ampere check (2026-12-15).** Strata [niko1221/strata](https://github.com/niko1221/strata) 0.2.29, MIT, own engine:
 on 16 GB RAM only the Compact pack (2.13 bpw QAT, 11.6 GiB RAM) stays off the SSD; expect ~24–31 tok/s, below our 44.

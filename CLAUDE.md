@@ -11,6 +11,7 @@ Start at `README.md`, then the active experiment's `PLAN.md`.
   only if something fails.
 - **Check versions before installing.** Candidate lists in plans come from training knowledge.
 - **Commits and pushes need the owner's explicit yes.**
+- **Before recording an adoption or rejection in `DECISIONS.md`:** (1) run `python experiments/llm-capability/compare.py <base.json> <cand.json>` to surface confounders (driver, flags, `-ncmoe`, MTP, KV, prompt-token drift, WDDM spill) instead of guessing causes from summary lines; (2) inspect 2–3 actual failing task outputs plus the server log's template/load lines to confirm failures are model errors rather than harness/template/truncation bugs; (3) never write `"not checked"` as a root cause.
 
 ## Subagents — work as orchestrator (D-005)
 

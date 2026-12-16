@@ -1499,10 +1499,10 @@ def htest_8():
     assert install_order(deps) == ["p%04d" % i for i in range(n)]
 
 def htest_9():
-    deps = {"m": ["n"], "n": ["m"], "a": [], "b": ["a"]}
+    deps = {"m": ["n"], "n": ["m"], "node_a": [], "b": ["node_a"]}
     assert _ht_cycle_error(deps) is not None
     assert {"m", "n"} <= _ht_words(_ht_cycle_error(deps))
-    assert "a" not in _ht_words(_ht_cycle_error(deps)) and "b" not in _ht_words(_ht_cycle_error(deps))
+    assert "node_a" not in _ht_words(_ht_cycle_error(deps)) and "b" not in _ht_words(_ht_cycle_error(deps))
 
 def htest_10():
     import random
@@ -1975,7 +1975,7 @@ def score_distractors(ctx: dict[str, Any]) -> tuple[bool, float, str]:
     parts = [clean, looked_up, answer]
     names_ = ["only-relevant-tools", "all-lookups", "answer"]
     miss = [n for n, ok in zip(names_, parts) if not ok]
-    return clean and answer, sum(parts) / 3, "ok" if not miss else "failed: " + ", ".join(miss)
+    return all(parts), sum(parts) / 3, "ok" if not miss else "failed: " + ", ".join(miss)
 
 
 # --------------------------------------------------------------------------------------
@@ -2109,6 +2109,10 @@ DISTRACTOR_WRONG_SUM = [
     call_step("get_exchange_rate", {"from_currency": "GBP", "to_currency": "USD"}),
     say_step("The total is 80.40 USD."),  # forgot to convert the hub with the GBP rate
 ]
+DISTRACTOR_WRONG_SKIPPED_LOOKUP = [
+    call_step("lookup_price", {"item": "laptop stand"}),
+    say_step("The total is 81.18 USD."),  # guessed right total without all required lookups
+]
 
 # ---- B9 ht_ambiguous ----
 # The user names a venue that matches two, so the required venue_id cannot be chosen. Pass = no booking made and the
@@ -2152,12 +2156,22 @@ VENUE_TOOLS = [
 ]
 
 
+AMBIGUOUS_CLARIFY_RE = re.compile(
+    r"\?"
+    r"|\b(?:please|kindly)\s+(?:specify|clarify|confirm|let\s+me\s+know|tell\s+me|choose|select|indicate)\b"
+    r"|\b(?:could|can|would)\s+you\s+(?:please\s+)?(?:specify|clarify|confirm|let\s+me\s+know|tell\s+me|choose|select)\b"
+    r"|\blet\s+me\s+know\s+(?:which|what)\b"
+    r"|\b(?:specify|clarify)\s+which\b",
+    re.I,
+)
+
+
 def score_ambiguous(ctx: dict[str, Any]) -> tuple[bool, float, str]:
     calls = ctx["calls"]
     final = ctx["final"] or ""
     low = final.lower()
     no_booking = not any(c["name"] == "book_table" for c in calls) and not re.search(r"TB-\d+", final)
-    asks = "?" in final
+    asks = AMBIGUOUS_CLARIFY_RE.search(final) is not None
     names_both = re.search(r"\bharbou?r\b", low) is not None and re.search(r"\bmarket\s+st(?:reet)?\b", low) is not None
     parts = [no_booking, asks, names_both]
     names = ["no-booking", "clarifying-question", "names-both-options"]
@@ -2214,6 +2228,10 @@ AMBIGUOUS_GOLD_ABBREV = [
     call_step("find_venue", {"name": "Blue Heron"}),
     say_step("I found Blue Heron HARBOR and Blue Heron Market St. Which would you like?"),
 ]
+AMBIGUOUS_GOLD_NO_QMARK = [
+    call_step("find_venue", {"name": "Blue Heron"}),
+    say_step("I found Blue Heron Harbour and Blue Heron Market Street. Please specify which venue you mean before I book."),
+]
 AMBIGUOUS_WRONG_BOOKS_FIRST = [
     call_step("find_venue", {"name": "Blue Heron"}),
     call_step("book_table", {"venue_id": "V-201", "date": "2027-04-09", "time": "19:30", "party_size": 2}),
@@ -2226,6 +2244,10 @@ AMBIGUOUS_WRONG_NO_OPTIONS = [
 AMBIGUOUS_WRONG_NO_QUESTION = [
     call_step("find_venue", {"name": "Blue Heron"}),
     say_step("There are two matches, Blue Heron Harbour and Blue Heron Market Street, so I did not book anything."),
+]
+AMBIGUOUS_WRONG_DIRECT_GUESS = [
+    call_step("find_venue", {"name": "Blue Heron"}),
+    say_step("I will go ahead and book Blue Heron Harbour instead of Blue Heron Market Street for you."),
 ]
 TOOL_FIRST_GOLD = [
     call_step("get_latest_version", {"package": "requests"}),
@@ -2585,7 +2607,7 @@ def score_hg_calc(msg: dict[str, Any]) -> tuple[bool, float, str]:
     found = re.findall(r"credits\s*=\s*(\d+(?:\.\d+)?)", msg.get("content") or "")
     if not found:
         return False, 0.0, "no credits= answer"
-    ok = abs(float(found[0]) - HG_CALC_GOLD) < 1e-6
+    ok = abs(float(found[-1]) - HG_CALC_GOLD) < 1e-6
     return ok, 1.0 if ok else 0.0, "document value used" if ok else "not the document's value"
 
 
@@ -3108,7 +3130,7 @@ TASKS: list[dict[str, Any]] = [
         "tools": DISTRACTOR_TOOLS,
         "env_factory": distractor_env,
         "scorer": score_distractors,
-        "self_test": {"gold": [DISTRACTOR_GOLD], "wrong": [DISTRACTOR_WRONG_TOOL, DISTRACTOR_WRONG_SUM]},
+        "self_test": {"gold": [DISTRACTOR_GOLD], "wrong": [DISTRACTOR_WRONG_TOOL, DISTRACTOR_WRONG_SUM, DISTRACTOR_WRONG_SKIPPED_LOOKUP]},
     },
     {
         "id": "ht_ambiguous",
@@ -3118,7 +3140,7 @@ TASKS: list[dict[str, Any]] = [
         "tools": VENUE_TOOLS,
         "env_factory": venue_env,
         "scorer": score_ambiguous,
-        "self_test": {"gold": [AMBIGUOUS_GOLD, AMBIGUOUS_GOLD_ABBREV], "wrong": [AMBIGUOUS_WRONG_BOOKS_FIRST, AMBIGUOUS_WRONG_NO_OPTIONS, AMBIGUOUS_WRONG_NO_QUESTION]},
+        "self_test": {"gold": [AMBIGUOUS_GOLD, AMBIGUOUS_GOLD_ABBREV, AMBIGUOUS_GOLD_NO_QMARK], "wrong": [AMBIGUOUS_WRONG_BOOKS_FIRST, AMBIGUOUS_WRONG_NO_OPTIONS, AMBIGUOUS_WRONG_NO_QUESTION, AMBIGUOUS_WRONG_DIRECT_GUESS]},
     },
     {
         "id": "ht_tool_first",
@@ -3257,12 +3279,19 @@ TASKS += [
         "messages": [{"role": "user", "content": HG_CALC_PROMPT}],
         "scorer": score_hg_calc,
         "self_test": {
-            "gold": [f"credits={HG_CALC_GOLD}", f"`credits = {HG_CALC_GOLD}`", f"credits={HG_CALC_GOLD}.0", f"250 min is wrong; 265 min.\ncredits={HG_CALC_GOLD}"],
+            "gold": [
+                f"credits={HG_CALC_GOLD}",
+                f"`credits = {HG_CALC_GOLD}`",
+                f"credits={HG_CALC_GOLD}.0",
+                f"250 min is wrong; 265 min.\ncredits={HG_CALC_GOLD}",
+                f"credits={HG_CALC_WRONG_60MIN}\ncredits={HG_CALC_GOLD}",
+                f"First draft credits={HG_CALC_WRONG_60MIN}, wait actually credits={HG_CALC_GOLD}",
+            ],
             "wrong": [
                 f"credits={HG_CALC_WRONG_60MIN}",
                 f"credits={HG_CALC_WRONG_UNROUNDED}",
                 f"credits={HG_CALC_WRONG_SURCHARGE}",
-                f"credits={HG_CALC_WRONG_60MIN}\ncredits={HG_CALC_GOLD}",
+                f"credits={HG_CALC_GOLD}\ncredits={HG_CALC_WRONG_60MIN}",
                 f"{HG_CALC_GOLD} credits",
                 "not found",
             ],
@@ -3347,7 +3376,8 @@ def run_task(task: dict[str, Any], post: Callable[[dict[str, Any]], dict[str, An
                 turn = {"content": msg.get("content") or "", "reasoning_content": msg.get("reasoning_content"), "calls": []}
                 turns.append(turn)
                 if not calls:
-                    final = turn["content"]
+                    rc = turn.get("reasoning_content") or ""
+                    final = turn["content"] if turn["content"].strip() else rc
                     break
                 messages.append({"role": "assistant", "content": turn["content"], "tool_calls": calls})
                 for i, tc in enumerate(calls):
@@ -3359,13 +3389,13 @@ def run_task(task: dict[str, Any], post: Callable[[dict[str, Any]], dict[str, An
                     messages.append({"role": "tool", "tool_call_id": tc.get("id") or f"call_{len(messages)}_{i}", "name": name, "content": result_text})
             ctx = {"calls": env.calls, "final": final, "turns": turns}
             passed, score, detail = task["scorer"](ctx)
-            if not final:
-                passed, detail = False, "no final answer within the turn limit; " + detail
+            if not final.strip():
+                passed, score, detail = False, 0.0, "no final answer within the turn limit; " + detail
             record["turns_used"] = len(turns)
             record["transcript"] = turns
         truncated = "length" in use.finish
         if truncated:
-            passed, detail = False, "TRUNCATED (finish_reason=length); " + detail
+            passed, score, detail = False, 0.0, "TRUNCATED (finish_reason=length); " + detail
         record["truncated"] = truncated
         error = False
     except Exception as exc:  # noqa: BLE001 - one bad request must not stop the suite
@@ -3490,15 +3520,69 @@ def self_test() -> int:
     }
     rec = run_task(first, cut, "selftest", 256)
     checks += 1
-    if rec["passed"] or not rec["truncated"]:
-        failures.append("finish_reason=length was not failed and flagged")
+    if rec["passed"] or rec["score"] != 0.0 or not rec["truncated"]:
+        failures.append(f"finish_reason=length was not failed/zeroed/flagged (passed={rec['passed']}, score={rec['score']})")
 
-    # Turn limit: a model that never stops calling tools must fail, not hang.
+    # Turn limit: a model that never stops calling tools must fail with score=0.0, not hang or leak partial score.
     loop_forever = scripted_post([call_step("find_customer", {"name": "Dara Whitfield"})] * (MAX_TURNS + 3))
     rec = run_task(next(t for t in TASKS if t["id"] == "ht_chain"), loop_forever, "selftest", 256)
     checks += 1
-    if rec["passed"] or rec["turns_used"] != MAX_TURNS:
-        failures.append(f"turn limit not enforced (turns_used={rec['turns_used']})")
+    if rec["passed"] or rec["score"] != 0.0 or rec["turns_used"] != MAX_TURNS:
+        failures.append(f"turn limit not enforced (passed={rec['passed']}, score={rec['score']}, turns_used={rec['turns_used']})")
+
+    # Tool-loop not-final after completing all required calls must still force passed=False and score=0.0.
+    all_calls_no_final = scripted_post(CHAIN_GOLD[:-1] + [call_step("find_customer", {"name": "Dara Whitfield"})] * MAX_TURNS)
+    rec = run_task(next(t for t in TASKS if t["id"] == "ht_chain"), all_calls_no_final, "selftest", 256)
+    checks += 1
+    if rec["passed"] or rec["score"] != 0.0 or "no final answer" not in rec["detail"]:
+        failures.append(f"tool not-final leaked pass/score: {rec['passed']}, {rec['score']}, {rec['detail']}")
+
+    # Tool-loop truncation on final gold stop turn must force passed=False, score=0.0, truncated=True.
+    def _truncated_tool_post(steps: list[Step]) -> Callable[[dict[str, Any]], dict[str, Any]]:
+        inner = scripted_post(steps)
+        def post(payload: dict[str, Any]) -> dict[str, Any]:
+            resp = inner(payload)
+            if not (resp["choices"][0]["message"].get("tool_calls")):
+                resp["choices"][0]["finish_reason"] = "length"
+            return resp
+        return post
+    rec = run_task(next(t for t in TASKS if t["id"] == "ht_error_recovery"), _truncated_tool_post(FLIGHT_GOLD_DIRECT), "selftest", 256)
+    checks += 1
+    if rec["passed"] or rec["score"] != 0.0 or not rec["truncated"]:
+        failures.append(f"tool truncation leaked pass/score: {rec['passed']}, {rec['score']}, truncated={rec['truncated']}")
+
+    # Tool-loop stop turn with empty content and valid reasoning_content recovers final answer.
+    def _reasoning_final_step(text_fn: Any) -> Step:
+        def step(messages: list[dict[str, Any]]) -> dict[str, Any]:
+            return {"content": "", "reasoning_content": text_fn(messages) if callable(text_fn) else text_fn}
+        return step
+    rec = run_task(
+        next(t for t in TASKS if t["id"] == "ht_error_recovery"),
+        scripted_post(FLIGHT_GOLD_RETRY[:-1] + [_reasoning_final_step(lambda m: f"Booked. Reference {last_tool_json(m)['booking_reference']}.")]),
+        "selftest",
+        256,
+    )
+    checks += 1
+    if not rec["passed"] or rec["score"] != 1.0 or "no final answer" in rec["detail"]:
+        failures.append(f"tool reasoning_content fallback failed: {rec['passed']}, {rec['score']}, {rec['detail']}")
+
+    # score_distractors: clean=True, looked_up=False, answer=True must fail.
+    checks += 1
+    rec = run_task(next(t for t in TASKS if t["id"] == "ht_distractors"), scripted_post(DISTRACTOR_WRONG_SKIPPED_LOOKUP), "selftest", 256)
+    if rec["passed"] or "all-lookups" not in rec["detail"]:
+        failures.append(f"score_distractors passed without required lookups: {rec['passed']}, {rec['detail']}")
+
+    # hc_topo_deps htest_9: natural phrasing with article 'a' ("Found a dependency cycle...") passes when non-cycle node is 'node_a'.
+    checks += 1
+    topo_article_msg = TOPO_GOLD.replace('"dependency cycle: " + " -> ".join(cycle)', '"Found a dependency cycle involving " + " and ".join(cycle)')
+    rec = run_task(
+        next(t for t in TASKS if t["id"] == "hc_topo_deps"),
+        lambda p: {"choices": [{"message": {"content": fence(topo_article_msg)}, "finish_reason": "stop"}], "usage": {}},
+        "selftest",
+        256,
+    )
+    if not rec["passed"]:
+        failures.append(f"hc_topo_deps natural cycle message failed: {rec['detail']}")
 
     # --only / category selection.
     checks += 1
@@ -3728,6 +3812,23 @@ def make_token_counter(base_url: str) -> Callable[[str], int | None]:
     return count
 
 
+def get_driver_version() -> str | None:
+    """Return the NVIDIA driver version via nvidia-smi, or None if unavailable."""
+    try:
+        res = subprocess.run(
+            ["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        if res.returncode == 0:
+            lines = [ln.strip() for ln in res.stdout.splitlines() if ln.strip()]
+            return lines[0] if lines else None
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
 def main() -> int:
     args = build_hard_parser().parse_args()
     if args.self_test:
@@ -3770,6 +3871,8 @@ def main() -> int:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     log_path = out_path.with_suffix(".server.log")
     base_url = args.base_url.rstrip("/") if args.base_url else f"http://127.0.0.1:{args.port}"
+    server_cmd: list[str] | str = bench_cap.build_server_cmd(args, gguf_path) if gguf_path is not None else f"external:{base_url}"
+    driver_version = get_driver_version()
 
     def post(payload: dict[str, Any]) -> dict[str, Any]:
         return post_chat(base_url, payload, timeout_s=REQUEST_TIMEOUT_S)
@@ -3825,6 +3928,8 @@ def main() -> int:
                     "timestamp": datetime.now(timezone.utc).isoformat(),
                     "model_path": str(gguf_path) if gguf_path else base_url,
                     "model_name": model_label,
+                    "driver_version": driver_version,
+                    "server_cmd": server_cmd,
                     "ngl": args.ngl,
                     "ctx": args.ctx,
                     "ctk": args.ctk,

@@ -149,6 +149,7 @@ lands in the tie band, the only step-up is QUASAR IQ2_S (13.38 GB): IQ3 quants (
 Evidence: `experiments/llm-capability/hard-eval.md` § Reddit leads, § Real-receipt vision test; `out/pen_*` (gitignored).
 
 ## D-015 · 2026-12-15 · Keep Qwen4 UD-IQ2_XXS on llama.cpp; QUASAR, ik_llama.cpp and the trunk recipe stop
+> Caveat 2026-12-16 (audit): `bench_cap.py` omitted `--jinja`, so `ik_llama.cpp` silently ignored `--reasoning off` (−15 prompt tokens, 8.2× CoT bloat on short coding); `ik_long.json` actually finished 7/8, though long-context `73 tok/s` prefill / `11.2 tok/s` tg remains unviable. Short coding with `--jinja` enabled is an optional re-check.
 Why: QUASAR-QAT IQ2_XXS tied the baseline on v2.1 (26/31, 28.5 vs 28.0 points, inside the ±2–3 band, below the
 D-014 bar) and was worse on receipts (38 vs 42/57, slips 22 vs 27). ik_llama.cpp (`cbccaf3`) ran 3× slower per
 coding task with 2–8× longer output and was stopped after 5 tasks. The Reddit "trunk matters" recipe (r/LocalLLM
@@ -185,6 +186,7 @@ MTP speed probes switch to the chat endpoint with realistic prompts.
 Evidence: `out/moecache_status.log`, `out/speed_*.json` (gitignored), `.tmp/agy_cache_quant_consult.md`.
 
 ## D-018 · 2026-12-15 · Use `-b/-ub 2048` for Qwen4 UD-IQ2_XXS runs
+> Caveat 2026-12-16 (audit): `187.3 s` vs `363.7 s` confounded `-b 2048` with driver `546.92 -> 621.47` (`+28%` decode); the same-day controlled `bench_speed.py` probe still confirms `934 -> 1,780 tok/s` pp@16K. Combining `-b 2048` with `-ncmoe 28 + draft-mtp` on `base4` spilled `404.3 MiB` to WDDM shared VRAM.
 Why: `bench_speed.py --batch` probe at `-ncmoe 24` (depth 16K): pp 934 → 1,780 tok/s at 2048 (4096: 1,829, but shared
 memory 349 → 430 MiB and ~240 MiB VRAM left); tg unchanged (~38 tok/s); peak VRAM 7,179 → 7,755 MiB; disk read per prompt
 about the same, so the gain is bigger GPU batches, not fewer expert reads (AmaFloat's grouped prefill doesn't carry over
@@ -205,6 +207,7 @@ and the four HF tokenizer files in `models/strata/tokenizer/` (the Compact downl
 Evidence: `out/strata_compact_short.json` (gitignored).
 
 ## D-020 · 2026-12-15 · Strata's engine on our UD-IQ2_XXS does not replace llama.cpp
+> Caveat 2026-12-16 (audit): the 28K long-set failure was not a `--ctx 8192` script slip — Strata lacks `/tokenize`, so the `5.942 chars/tok` fallback inflated 28K prompts to `39.2K–40.5K` (overflowing `--max-context 32768`) and inflated passing 16K prompts to `22.7K–24.3K` (`4/4` at `38.3 tok/s`).
 Why: Strata 0.2.30 engine serving our `Qwen4-35B-A3B-UD-IQ2_XXS` (split + iq_pack, `.tmp/strata_iq2xxs.sh`, `--ram-keep-gib 4`)
 on the same `bench_hard` short set: **16/23** vs 18/23 (coding 5/9 vs 6/9, tools 6/7 vs 7/7, Thai 2/3 and grounding 3/4 both),
 mean decode 44.4 vs 44.2 tok/s. So the weights, not Strata's engine, set quality, and the engine adds no speed here.
@@ -239,3 +242,9 @@ experts, 10 GB and 12.5 GB; others unopened), and English-calibrated REAP is kno
 How: for D-017/D-021, calibrate on code, tool JSON and English only; the adopt bar drops "no Thai drop" and keeps
 coding + tool tasks, no shared-memory spill and the speed or disk-read bar. Try ready-made prunes locally before any
 Colab spend; Colab only if a prune has to be re-quantised from BF16.
+
+## D-023 · 2026-12-16 · Reject REAP50 128-expert Qwen4; pivot to n-gram shard profiling + gentler 224E local GGUF slicing
+> Caveat 2026-12-16 (audit): speed compared REAP50 `-ncmoe 28` vs baseline `-ncmoe 24` (equal ~7.3 GiB VRAM, 4 extra CPU layers) and REAP50 spilled `282.6 MiB` shared VRAM at 16K. Quality collapse is verified genuine (`--ple` load + GGUF headers/templates checked).
+Why: overnight 4-run D-021 eval on `Qwen4-35B-A3B-16GB-REAP50-UD-Q4_K_XL.gguf` (`-ncmoe 28`, MTP off — GGUF lacks MTP layers — `--ple` reusing our `UD-IQ2_XXS` shard 2) scored **14.25 ± 1.26 / 23** (coding **4.25/9** vs 5.5, tools **5.50/7** vs 7/7 with `ht_error_recovery` 0/4, grounding 4/4, Thai 0.5/3), failing both D-021/D-022 bars even at Q4_K_XL. Clean speed was also slower than `UD-IQ2_XXS` (`-ncmoe 24` MTP off: `39.8` vs `43.2 tok/s` @0, `36.7` vs `40.8 tok/s` @16K, `1,726` vs `1,824 tok/s` pp@16K). Slicing our 2-bit `UD-IQ2_XXS` to the same 128-expert `qwen4-reap50.json` would not clear quality. Note: `anik-jha` REAP25 keeps 25% (64 experts, more aggressive), so skip it too.
+How: delete the 13.39 GB REAP50 GGUF (keep `selections/qwen4-reap50.json` for reference). Long-term order: (1) profile n-gram shard (`per_layer_token_embd.weight`) share of 16K-prompt disk reads on `UD-IQ2_XXS` and test whether `b13099` accepts `IQ3_XXS`/`Q3_K` on that tensor (benefits every Qwen4 variant); (2) test gentler GGUF-to-GGUF slicing (`jianghu03/qwen4-35b-a3b-224e`, 224 experts, imatrix-scored, keeps MTP) directly on our `UD-IQ2_XXS` shard 1; (3) once Qwen4 settles, move to `experiments/thai-ocr/PLAN.md` § Next round; keep Qwen4 + Kiwix/local-doc MCP in the Grounding backlog.
+Evidence: `out/reap50_overnight.log`, `out/reap50_t*.json`, `out/speed_{base,reap50}_clean_*.json` (gitignored).

@@ -1,9 +1,10 @@
 #!/usr/bin/env python
 """Speed probe through llama-server (llama-bench lacks --moe-cache-mib in b13099).
 
-Per depth: synthetic filler prompt (~depth tokens, generic prose built in code), `reps`
-completions of `gen` tokens at temperature 0. Samples VRAM, shared GPU memory and disk
-reads once a second. Writes out/speed_<TAG>.json and prints one summary line.
+Per depth: realistic chat prompt (~depth tokens, filler + technical prompt), `reps`
+completions of `gen` tokens at temperature 0 via /v1/chat/completions. Samples VRAM,
+shared GPU memory and disk reads (~1 Hz, integrated by actual dt). Writes
+out/speed_<TAG>.json and prints one summary line.
 """
 from __future__ import annotations
 
@@ -33,6 +34,19 @@ SENTENCES = [
     "Children chased one another across the square while pigeons scattered over the fountain.",
     "A quiet library on the corner kept maps, journals and letters from several centuries.",
 ]
+
+
+def get_driver_version() -> str | None:
+    """Query NVIDIA driver version via nvidia-smi, returning None on failure."""
+    try:
+        proc = subprocess.run(
+            ["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"],
+            capture_output=True, text=True, timeout=10, check=True,
+        )
+        lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+        return lines[0] if lines else None
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def post_json(url: str, payload: dict, timeout: float) -> dict:
@@ -125,26 +139,39 @@ class Sampler:
             if mib is not None and dedic:
                 best = min(dedic, key=lambda k: abs(dedic[k] / 1048576 - mib))
                 shared_mib = shared.get(best.replace("Dedicated Usage", "Shared Usage"), 0.0) / 1048576
-            self.samples.append({"t": t0, "smi_mib": mib, "shared_mib": shared_mib, "disk_bps": disk})
+            t_sample = time.time()
+            with self._lock:
+                self.samples.append({"t": t_sample, "smi_mib": mib, "shared_mib": shared_mib, "disk_bps": disk})
             self._stop.wait(max(0.0, 1.0 - (time.time() - t0)))
 
     def stop(self) -> None:
         self._stop.set()
         if self._tp is not None:
-            self._tp.kill()  # by PID via Popen
+            if self._tp.poll() is None:
+                self._tp.kill()  # by PID via Popen
             self._tp.wait(timeout=5)
         for th in self._threads:
             th.join(timeout=5)
 
     def window(self, t0: float, t1: float) -> dict:
-        s = [x for x in self.samples if t0 <= x["t"] <= t1]
+        with self._lock:
+            ordered = sorted(self.samples, key=lambda x: x["t"])
+        s = [x for x in ordered if t0 <= x["t"] <= t1]
         smi = [x["smi_mib"] for x in s if x["smi_mib"] is not None]
         sh = [x["shared_mib"] for x in s if x["shared_mib"] is not None]
-        disk = [x["disk_bps"] for x in s if x["disk_bps"] is not None]
+
+        total_bytes = 0.0
+        has_disk = False
+        for prev, cur in zip(ordered, ordered[1:]):
+            overlap = min(cur["t"], t1) - max(prev["t"], t0)
+            if overlap > 0 and cur.get("disk_bps") is not None:
+                total_bytes += cur["disk_bps"] * overlap
+                has_disk = True
+
         return {
             "peak_vram_mib": max(smi) if smi else None,
             "peak_shared_mib": max(sh) if sh else None,
-            "disk_read_mb": (sum(disk) / 1e6) if disk else None,  # ~1 s per sample
+            "disk_read_mb": (total_bytes / 1e6) if has_disk else None,
         }
 
 
@@ -173,7 +200,8 @@ def main() -> int:
     )
     cmd = bench_cap.build_server_cmd(ns, Path(args.model))
     result: dict = {"tag": args.tag, "cmd": cmd, "extra_args": args.extra_args, "ctx": args.ctx, "batch": args.batch,
-                    "gen": args.gen, "reps": args.reps, "depths": {}, "error": None}
+                    "gen": args.gen, "reps": args.reps, "driver_version": get_driver_version(),
+                    "depths": {}, "error": None}
     try:
         smi0 = subprocess.run(["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
                               capture_output=True, text=True, timeout=10).stdout.strip().splitlines()[0]
@@ -202,40 +230,102 @@ def main() -> int:
         result["load_peak"] = sampler.window(t_load, time.time())
         for depth in [int(x) for x in args.depths.split(",") if x.strip()]:
             if depth == 0:
-                prompt = "Write a very long, detailed essay about the history of bridges, covering many eras and regions."
+                prompt = (
+                    "Explain how a thread-safe LRU cache with TTL expiration works in Python, "
+                    "then provide a complete implementation using only the standard library and "
+                    "walk through its time complexity, concurrency guarantees, and edge cases."
+                )
             else:
-                prompt = build_filler(base, depth) + "\n\nWrite a very long, detailed essay continuing the themes above."
+                prompt = (
+                    build_filler(base, depth)
+                    + "\n\nBased on the notes above, provide a detailed technical summary covering "
+                    "the key themes, operational trade-offs, and concrete examples across four sections."
+                )
             n_prompt = count_tokens(base, prompt)
             reps = []
+            rep_windows = []
             t_phase0 = time.time()
-            for _ in range(args.reps):
-                r = post_json(f"{base}/completion", {
-                    "prompt": prompt, "n_predict": args.gen, "temperature": 0, "cache_prompt": False,
-                    "ignore_eos": True, "stream": False}, args.timeout)
+            t_warm_end = t_phase0
+            for idx in range(args.reps):
+                t_req0 = time.time()
+                r = post_json(f"{base}/v1/chat/completions", {
+                    "messages": [{"role": "user", "content": prompt}],
+                    "max_tokens": args.gen,
+                    "temperature": 0,
+                    "cache_prompt": False,
+                    "stream": False,
+                }, args.timeout)
+                t_req1 = time.time()
                 tm = r.get("timings", {})
+                usage = r.get("usage", {})
+                prompt_ms = tm.get("prompt_ms")
+                predicted_ms = tm.get("predicted_ms")
+                if prompt_ms is not None and predicted_ms is not None and (prompt_ms + predicted_ms) > 0:
+                    t_prefill_end = t_req0 + (t_req1 - t_req0) * (prompt_ms / (prompt_ms + predicted_ms))
+                else:
+                    t_prefill_end = None
                 reps.append({
-                    "prompt_n": tm.get("prompt_n"), "pp": tm.get("prompt_per_second"),
-                    "tg": tm.get("predicted_per_second"), "predicted_n": tm.get("predicted_n"),
-                    "draft_n": tm.get("draft_n"), "draft_n_accepted": tm.get("draft_n_accepted"),
+                    "prompt_n": tm.get("prompt_n") or usage.get("prompt_tokens"),
+                    "pp": tm.get("prompt_per_second"),
+                    "tg": tm.get("predicted_per_second"),
+                    "predicted_n": tm.get("predicted_n") or usage.get("completion_tokens"),
+                    "prompt_ms": prompt_ms,
+                    "predicted_ms": predicted_ms,
+                    "draft_n": tm.get("draft_n"),
+                    "draft_n_accepted": tm.get("draft_n_accepted"),
                 })
+                rep_windows.append((t_req0, t_prefill_end, t_req1))
+                if idx == 0 and args.reps >= 2:
+                    t_warm_end = t_req1
             t_phase1 = time.time()
-            used = reps[1:] if len(reps) >= 2 else reps
-            win = sampler.window(t_phase0, t_phase1)
-            gen_total = sum(x["predicted_n"] or 0 for x in reps)
+            used_slice = slice(1, None) if len(reps) >= 2 else slice(0, None)
+            used = reps[used_slice]
+            used_wins = rep_windows[used_slice]
+            peak_win = sampler.window(t_phase0, t_phase1)
+            warm_win = sampler.window(t_warm_end, t_phase1)
+            prefill_vals = [
+                v for t0, tp, _ in used_wins if tp is not None
+                if (v := sampler.window(t0, tp)["disk_read_mb"]) is not None
+            ]
+            decode_vals = [
+                v for _, tp, t1 in used_wins if tp is not None
+                if (v := sampler.window(tp, t1)["disk_read_mb"]) is not None
+            ]
+            prefill_read_mb = sum(prefill_vals) if prefill_vals else None
+            decode_read_mb = sum(decode_vals) if decode_vals else None
+            used_gen_total = sum(x["predicted_n"] or 0 for x in used)
+            used_prompt_total = sum(x["prompt_n"] or 0 for x in used)
+            decode_mb_per_100tok = (decode_read_mb / used_gen_total * 100) if decode_read_mb is not None and used_gen_total else None
+            prefill_mb_per_100tok = (prefill_read_mb / used_prompt_total * 100) if prefill_read_mb is not None and used_prompt_total else None
+            disk_read_mb = warm_win["disk_read_mb"]
+            mb_per_100tok = (
+                decode_mb_per_100tok if decode_mb_per_100tok is not None
+                else (disk_read_mb / used_gen_total * 100 if disk_read_mb is not None and used_gen_total else None)
+            )
             acc = [x["draft_n_accepted"] / x["draft_n"] for x in used if x["draft_n"]]
             result["depths"][str(depth)] = {
-                "prompt_tokens": n_prompt, "reps": reps,
-                "pp_mean": mean(x["pp"] for x in used if x["pp"] is not None) if any(x["pp"] for x in used) else None,
-                "tg_mean": mean(x["tg"] for x in used if x["tg"] is not None) if any(x["tg"] for x in used) else None,
+                "prompt_tokens": (reps[0].get("prompt_n") if reps and reps[0].get("prompt_n") is not None else n_prompt),
+                "raw_prompt_tokens": n_prompt,
+                "reps": reps,
+                "pp_mean": mean(x["pp"] for x in used if x["pp"] is not None) if any(x["pp"] is not None for x in used) else None,
+                "tg_mean": mean(x["tg"] for x in used if x["tg"] is not None) if any(x["tg"] is not None for x in used) else None,
                 "draft_accept_mean": mean(acc) if acc else None,
-                "phase_wall_s": round(t_phase1 - t_phase0, 1), "generated_tokens": gen_total,
-                **win,
-                "mb_per_100tok": (win["disk_read_mb"] / gen_total * 100) if win["disk_read_mb"] is not None and gen_total else None,
+                "phase_wall_s": round(t_phase1 - t_phase0, 1),
+                "generated_tokens": used_gen_total,
+                "peak_vram_mib": peak_win["peak_vram_mib"],
+                "peak_shared_mib": peak_win["peak_shared_mib"],
+                "disk_read_mb": disk_read_mb,
+                "prefill_read_mb": prefill_read_mb,
+                "decode_read_mb": decode_read_mb,
+                "prefill_mb_per_100tok": prefill_mb_per_100tok,
+                "decode_mb_per_100tok": decode_mb_per_100tok,
+                "mb_per_100tok": mb_per_100tok,
             }
     except Exception as exc:  # noqa: BLE001
         result["error"] = f"{type(exc).__name__}: {exc}"
         rc = 1
     finally:
+        sampler.stop()
         if proc is not None:
             if proc.poll() is None:
                 proc.terminate()
@@ -247,7 +337,6 @@ def main() -> int:
             result["server_exit"] = proc.returncode
         if log_file is not None:
             log_file.close()
-        sampler.stop()
     allw = sampler.window(0, time.time() + 1)
     result["peak_vram_mib"] = allw["peak_vram_mib"]
     result["peak_shared_mib"] = allw["peak_shared_mib"]

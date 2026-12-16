@@ -73,9 +73,17 @@ TOOLS_SPEC = [
 
 def extract_python_code(text: str) -> str:
     """Extract Python code from fenced markdown blocks or return raw text."""
-    matches = re.findall(r"```(?:python|py)?\s*\n(.*?)```", text, flags=re.DOTALL | re.IGNORECASE)
+    last_think = None
+    for m in re.finditer(r"</think>\s*", text, flags=re.IGNORECASE):
+        last_think = m
+    if last_think is not None:
+        text = text[last_think.end():]
+    py_matches = re.findall(r"```(?:python|py)\s*\n(.*?)```", text, flags=re.DOTALL | re.IGNORECASE)
+    if py_matches:
+        return py_matches[-1].strip()
+    matches = re.findall(r"```(?:[a-zA-Z0-9_-]*)\s*\n(.*?)```", text, flags=re.DOTALL)
     if matches:
-        return "\n\n".join(m.strip() for m in matches)
+        return matches[-1].strip()
     return text.strip()
 
 
