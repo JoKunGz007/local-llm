@@ -20,14 +20,12 @@ Subagents do the heavy reading and settled edits, and never see real data conten
 answer-key second pass (D-006): review agents read screenshots via `second_pass.py`, write verdicts to
 gitignored `ground_truth/`, and report counts only.
 
-- **"Where is X"** → user-level `explorer` (Haiku, read-only; claude-config D-029); `model: "sonnet"` when the answer must explain how the code works.
+- Shared rules (one item per run, brief limits, fresh spawns, the `explorer` split, `[re-run]` / `[opus]` labels, **Worth recording**): `~/.claude/CLAUDE.md` § Subagents and briefs. Repo-specific below.
 - **"Why does X happen / does X hold"** (failed run, traceback, install/driver trouble, odd score) →
   `llm-investigator` (read-only, Opus, medium effort). Give one question, where to start, the answer needed.
 - **Settled implementation** → `llm-implementer` (Sonnet). Name the files, the change and the check.
   If it returns stuck or the task turns into debugging, re-route to the investigator or re-run with
   `model: "opus"`.
 - **Risky change review** (scoring, ground-truth merge, possible data leak) → `llm-reviewer` (Sonnet).
-- **~20–40 tool calls per delegation**; split bigger work, one non-trivial item per run.
-- Each subagent report ends with **Worth recording**. Put those items in the right doc (`GOTCHAS.md`, `notes/`, `DECISIONS.md` or this file) before the session ends; subagents don't edit docs.
 - **Do inline:** trivial edits, small-output commands, anything reading real data (screenshots, OCR text,
   ground truth), scoring-method judgement, owner contact, continuity docs.
