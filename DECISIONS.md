@@ -27,6 +27,7 @@ ground truth only once checked. LINE MAN rows leave out the name, phone and addr
 Rejected: seeding the key from Vision's output, because it would bias the key toward the engine being compared against.
 
 ## D-004 · 2026-09-30 · Accuracy on CPU first; GPU timing later
+> Caveat 2026-12-23 (audit): EasyOCR `cards` differed CPU (`97/112`) vs GPU (`94/112`); `ocr_run.py` also violated the `OcrWord[]` word-box contract (emitting line-level boxes without `return_word_box=True` / splitting) until fixed 2026-12-23.
 Why: the network gives ~280 KB/s and drops connections, so the 2.6 GB CUDA build of PyTorch would take
 hours, and the local DNS does not resolve Paddle's GPU wheel host (`paddle-whl.cdn.bcebos.com`).
 Accuracy does not depend on the device, so both engines are installed as CPU builds from PyPI / the PyTorch
@@ -45,6 +46,7 @@ Revisit: after 3–5 sessions, check with `D:\Projects\claude-usage\tools\analyz
 actually cut context per call; drop agents that went unused.
 
 ## D-006 · 2026-10-04 · Claude second pass stands in for most of the owner check (amends D-003)
+> Caveat 2026-12-23 (audit): only 14/88 rows (`lineman`, `0/117` `seven` digits) were owner-checked, EasyOCR broke a TID-length tie, and `second_pass.py` `mask()` leaked exact digit/line lengths until fixed 2026-12-23.
 Why: the owner checked LINE MAN in full (140 fields) and found 1 error, a one-character slip in a long
 Thai name (99.3% right). Checking the other 770 fields by hand was too tiring to finish.
 How: Claude re-reads every slips / cards / 7-Eleven screenshot in tiles, field by field, re-adds totals and
@@ -112,6 +114,7 @@ monitor is in use. Rejected: testing USB-C video ports wired to the iGPU (owner,
 Evidence: GOTCHAS § Desktop apps hold ~1.3 GB; `\GPU Process Memory(*)\Dedicated Usage` counters 2026-12-13.
 
 ## D-012 · 2026-12-13 · Hard eval v2 replaces v1; flag tuning for long prompts stops
+> Caveat 2026-12-23 (audit): v2.1 `Qwen4 26/31` vs `Gemma 12B 25/31` is `McNemar p = 1.0`, and `hard-eval.md` switched `Macro` from `macro_pass_rate` (Gemma `0.861` > Qwen4 `0.817`) to `macro_mean_score`; v2 `Qwen3.5-4B` `5/8` long included 2 server CUDA OOM crashes.
 > Superseded in part by D-013 (2026-12-13): long prompts use `-ncmoe 24`, not 28.
 Why: v1 Thai (3/3) and tools (4/4) were at ceiling for every model, so model gaps rested on ~3 points of
 coding and long context. Long-prompt flag tuning (`-ncmoe 24/28/30`, `-ub 1024`, tuned MTP, `--cache-ram 0`)
@@ -186,6 +189,7 @@ MTP speed probes switch to the chat endpoint with realistic prompts.
 Evidence: `out/moecache_status.log`, `out/speed_*.json` (gitignored), `.tmp/agy_cache_quant_consult.md`.
 
 ## D-018 · 2026-12-15 · Use `-b/-ub 2048` for Qwen4 UD-IQ2_XXS runs
+> Caveat 2026-12-23 (audit): `349 MiB` baseline was the iGPU race (actual in-phase `215→223→430 MiB`); `-b/-ub 2048` + `-ncmoe 28 + MTP` spilled `402–471 MiB` WDDM shared VRAM on every D-024 MTP run; `bench_cap.py` now decouples `-b 2048 -ub 512` (2026-12-23).
 > Caveat 2026-12-16 (audit): `187.3 s` vs `363.7 s` confounded `-b 2048` with driver `546.92 -> 621.47` (`+28%` decode); the same-day controlled `bench_speed.py` probe still confirms `934 -> 1,780 tok/s` pp@16K. Combining `-b 2048` with `-ncmoe 28 + draft-mtp` on `base4` spilled `404.3 MiB` to WDDM shared VRAM.
 Why: `bench_speed.py --batch` probe at `-ncmoe 24` (depth 16K): pp 934 → 1,780 tok/s at 2048 (4096: 1,829, but shared
 memory 349 → 430 MiB and ~240 MiB VRAM left); tg unchanged (~38 tok/s); peak VRAM 7,179 → 7,755 MiB; disk read per prompt
@@ -207,6 +211,7 @@ and the four HF tokenizer files in `models/strata/tokenizer/` (the Compact downl
 Evidence: `out/strata_compact_short.json` (gitignored).
 
 ## D-020 · 2026-12-15 · Strata's engine on our UD-IQ2_XXS does not replace llama.cpp
+> Update 2026-12-23: USB-C → DP on left-top port verified 2026-12-17 (`D:\Projects\legion\display-gpu.md`, `DP · AMD iGPU`, `0 MiB` idle dGPU VRAM, `dGPU D3`), superseding the HDMI main-display workaround while on DP.
 > Caveat 2026-12-16 (audit): the 28K long-set failure was not a `--ctx 8192` script slip — Strata lacks `/tokenize`, so the `5.942 chars/tok` fallback inflated 28K prompts to `39.2K–40.5K` (overflowing `--max-context 32768`) and inflated passing 16K prompts to `22.7K–24.3K` (`4/4` at `38.3 tok/s`).
 Why: Strata 0.2.30 engine serving our `Qwen4-35B-A3B-UD-IQ2_XXS` (split + iq_pack, `.tmp/strata_iq2xxs.sh`, `--ram-keep-gib 4`)
 on the same `bench_hard` short set: **16/23** vs 18/23 (coding 5/9 vs 6/9, tools 6/7 vs 7/7, Thai 2/3 and grounding 3/4 both),
@@ -250,6 +255,7 @@ How: delete the 13.39 GB REAP50 GGUF (keep `selections/qwen4-reap50.json` for re
 Evidence: `out/reap50_overnight.log`, `out/reap50_t*.json`, `out/speed_{base,reap50}_clean_*.json` (gitignored).
 
 ## D-024 · 2026-12-16 · Reject coding-calibrated 224E Qwen4 prune; broader-calibration or 240E retry left open
+> Caveat 2026-12-23 (audit): total-score gap (`-0.50`) is ~1 SE (`SD=0.96, n=4`); every MTP arm spilled `402–535 MiB` shared VRAM, and `nomtp` `224E` 16K hit `27–30×` standby-cache disk thrash (`1.83–2.30 GB`, `-3.5` to `-4.8 tok/s`).
 Why: losslessly sliced `Qwen4-35B-A3B-UD-IQ2_XXS` shard 1 from 256 → 224 experts (`11.88 → 10.65 GB`, `-1.23 GB`, hardlinked shard 2, all 911 tensors byte-verified, `blk.40` MTP sliced from its own `--nextn` imatrix counts on a ~15.8K-token held-out coding/tool-JSON/technical-English corpus, `0.42%` avg pruned mass). Two fresh-context `pro` adversarial audits confirmed the slicer is bug-free and single-turn `prompt_tokens` match 100%, but under the patched `bench_hard.py` scorer (`base4` offline re-scored: `17.25 → 17.75 ± 0.96 / 23` via `hg_counterfactual_calc` `+2`), 4-run D-021 `q4_224e` (`-ncmoe 26 + draft-mtp`) scored **17.25 ± 0.96 / 23** (`-0.50` overall) and regressed **`-1.25` tasks** on Qwen4's core D-022 target (`coding + tools`: **11.25/16** vs **12.50/16** — `tools 6.00/7` every run vs `7.00/7`, `ht_ambiguous 1/4` vs `4/4` via premature booking, `hc_csv_quoted 0/4` vs `3/4`, plus two 8,192-token self-correction loops). On same-day controlled `bench_speed.py`, coding-calibrated `224E` dropped prose MTP acceptance (`0.63–0.69 → 0.50–0.58`), leaving equal-VRAM MTP slower (`38.3/39.1` vs `40.1/43.7 tok/s`) despite `~4%` lower per-step latency (`~67 vs ~70 ms/step`) and `0.86–0.87` MTP acceptance on coding/tool tasks; without MTP (`-ncmoe 20` vs `24`), `224E` gained `+1.6 tok/s` at d0 (`43.5` vs `41.9`) and `+87 tok/s` `pp@16K` (`1,798` vs `1,710`). (`bench_hard.py`'s `50.98 vs 38.70 tok/s` was confounded by `base4`'s RAM-pressure run at `-ncmoe 28`.)
 How: stock `UD-IQ2_XXS` (D-015 / D-018) remains the Qwen4 daily driver. Leave one optional follow-up open for next session: broader English + tool-refusal + coding calibration and/or gentler `240E` slicing (testing `nomtp` speed in isolation without sweep-order standby-cache thrash); if that also misses D-021/D-022, close Qwen4 pruning and delete the pruned GGUFs.
 Evidence: `out/q4_224e_t*.json`, `out/base4_t*.json`, `out/speed_{base_256e,q4_224e}_*.json`, `logs/imatrix_224e.log` (gitignored).

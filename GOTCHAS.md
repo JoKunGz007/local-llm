@@ -131,7 +131,7 @@ is. If a GPU run ever disagrees with CPU, upgrade that one package first. The in
 - **Cause:** upstream `llama-server` (`b13099`) help: lazy mode "requires mmap"; `none` is "no special loading mode".
   The guide (T2 in `experiments/llm-capability/community-leads.md`) used the Betelgeuse fork.
 - **Avoid:** use `--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU`. `bench_cap.py` / `bench_niah.py`
-  default to `--load-mode none` at `--ngl >= 99`, so pass `--load-mode mmap` for MoE + n-gram models.
+  now default to `--load-mode auto` (updated 2026-12-23; previously `none` at `--ngl >= 99`), so still pass `--load-mode mmap` explicitly for MoE + n-gram models.
 - **Check:** `bin/llama-cpp/llama-server.exe --help | grep -A4 lazy-mode`.
 
 ## Qwen4-35B-A3B long prompts are RAM-bound: raising `-ncmoe` makes it worse (2026-12-13)
@@ -151,7 +151,7 @@ and upper vowels are dropped or misplaced. The scored fields (digits, Latin text
 add Thai-text fields to vision golds without checking the rendering first. Check: `PIL.features.check('raqm')`.
 
 ## `bench_cap.build_server_cmd` has no `--mmproj` (2026-12-14)
-Vision runs need the projector; `bench_vision.py` appends `--mmproj` (and `--no-mmproj-offload` on fallback)
+Vision runs need the projector; `bench_vision.py` appends `--mmproj` itself and defaults `-b 2048 -ub 2048` (plus `--image-max-tokens 2048` when supported, updated 2026-12-23).
 itself. Other scripts reusing `build_server_cmd` won't load vision unless they do the same.
 
 ## llama.cpp vision: image tokens silently capped (2026-12-14)
@@ -166,6 +166,7 @@ itself. Other scripts reusing `build_server_cmd` won't load vision unless they d
 MSYS mangles the `/usage` argument into a path; run it from PowerShell.
 
 ## Chromium apps follow the main display's GPU, not GPU mode (2026-12-15)
+> Update 2026-12-23: Superseded when running Mi Monitor on left-top USB-C → DP (`DP · AMD iGPU`, verified 2026-12-17 in `D:\Projects\legion\display-gpu.md`), which keeps desktop/Chromium apps off the RTX 3070 (`0 MiB` idle VRAM, `dGPU D3`). Only applies when using HDMI.
 The Mi Monitor on HDMI is wired to the RTX 3070. While it was the main display, Chromium/Electron apps (Discord,
 Edge, Bitwarden, Spotify, Steam web helper, WebView2) put their GPU process on the dGPU whatever their per-app
 "Power saving" preference said; Discord did so even minimized. With the laptop panel made the main display
@@ -180,7 +181,7 @@ baseline (44.2 tok/s) was measured that way. The main-display switch plus restar
 ## `--moe-cache-mib` speed needs llama-server, and MTP probes need real prompts (2026-12-15)
 - **Symptom:** `llama-bench` in `b13099` rejects `--moe-cache-mib`; through `bench_speed.py`, MTP showed 26 tok/s at depth 0 but 50 at 16K (draft acceptance 0.35 vs 0.94).
 - **Cause:** the flag exists only in `llama-server`. The probe sends raw `/completion` text with no chat template: an open "long essay" prompt is out of distribution for the MTP head, and repetitive 16K filler makes drafting trivially easy. Real tasks give 0.75–0.99.
-- **Avoid:** measure cache/offload flags with `bench_speed.py` (port 18081; via `bench_cap.build_server_cmd`, so `-fa on`, `-b/-ub 512` and `--reasoning-format deepseek` are always on). Judge MTP on chat-template prompts or `bench_hard.py`, not the raw probe. Compare cache runs with `base_nomtp`.
+- **Avoid:** measure cache/offload flags with `bench_speed.py` (port 18081; via `bench_cap.build_server_cmd` with `--jinja`, `-fa on`, `--reasoning-format deepseek`, and `--batch`/`--ubatch`; updated 2026-12-23 with DXGI LUID matching, `typeperf` CSV timestamps, `\Memory\Available MBytes`, and multi-prompt chat requests). Judge MTP on chat-template prompts or `bench_hard.py`, not raw `/completion`. Compare cache runs with `base_nomtp`.
 - **Verify:** `out/speed_base_mtp.json` `draft_accept_mean` per depth.
 
 ## PowerShell 5.1 `Get-Content -Raw | Set-Content` garbles UTF-8 docs (2026-12-15)
@@ -208,3 +209,7 @@ baseline (44.2 tok/s) was measured that way. The main-display switch plus restar
 - Cause: upstream `GGML_TYPES` had wrong `type_size_bytes` for `IQ2_XXS` (`54` vs `66`), `IQ2_XS` (`66` vs `74`), `IQ3_XXS` (`74` vs `98`), and `IQ1_S` (`98` vs `50`) — unnoticed by upstream because they only sliced `UD-IQ4_XS`.
 - Avoid: use the corrected `GGML_TYPES` (`16: (256, 66)`, `17: (256, 74)`, `18: (256, 98)`, `19: (256, 50)`) and assert every source tensor's `tensor_nbytes(dims, ttype)` matches its actual `next_offset - offset` span (`< align` padding) before writing.
 - Verify: `prune_gguf_local.py` prints `verified all 911 source tensor byte spans against GGML_TYPES` and writes `10.65 GB` for 224E.
+
+## PaddleOCR 3.7 word-box NumPy scalars & array truthiness (2026-12-23)
+- **Symptom:** `isinstance(poly[0], (int, float))` is `False` on `np.int32`/`np.float32` 1D boxes from `text_word_boxes` (`TypeError: 'numpy.int32' object is not subscriptable`), and `res.get("text_word_region") or res.get("text_word_boxes")` raises `ValueError: The truth value of an array with more than one element is ambiguous`.
+- **Avoid:** Check `isinstance(poly[0], numbers.Real)` in `ocr_run.box()` and use explicit `is None` checks on `text_word_region` / `text_word_boxes` (implemented & tested under `.venv/paddle-gpu` in `experiments/thai-ocr/test_thai_ocr_scripts.py`).
