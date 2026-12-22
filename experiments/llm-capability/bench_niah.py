@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import shlex
 import re
 import subprocess
 import sys
@@ -14,6 +13,8 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from bench_cap import get_driver_version, parse_extra_args, server_supports_flag, wait_for_health
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -42,21 +43,12 @@ PASSKEYS = [
 ]
 
 
-def wait_for_health(base_url: str, timeout_s: float = 90.0) -> None:
-    """Poll llama-server /health until ready."""
-    deadline = time.monotonic() + timeout_s
-    last_err = ""
-    while time.monotonic() < deadline:
-        try:
-            with urllib.request.urlopen(f"{base_url}/health", timeout=2) as resp:
-                if resp.status == 200:
-                    body = json.loads(resp.read().decode("utf-8"))
-                    if body.get("status") == "ok":
-                        return
-        except Exception as exc:
-            last_err = str(exc)
-        time.sleep(0.5)
-    raise TimeoutError(f"llama-server did not become healthy within {timeout_s}s ({last_err})")
+def score_response(content: str, passkey: str, finish_reason: str | None = None) -> bool:
+    """Require an exact single 6-digit match and non-length finish_reason."""
+    if finish_reason == "length":
+        return False
+    digits = re.findall(r"\b\d{6}\b", content)
+    return digits == [passkey]
 
 
 def post_json(url: str, payload: dict[str, Any], timeout_s: float = 240.0) -> dict[str, Any]:
@@ -125,8 +117,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--ctk", default="q8_0", help="KV cache type K (default: q8_0).")
     parser.add_argument("--ctv", default="q8_0", help="KV cache type V (default: q8_0).")
     parser.add_argument("--np", type=int, default=1, help="Parallel slot count for -np (default: 1).")
-    parser.add_argument("--batch", type=int, default=512, help="Batch size for -b and -ub (default: 512).")
-    parser.add_argument("--load-mode", default=None, help="Model loading mode for -lm (default: none when --ngl >= 99, else auto).")
+    parser.add_argument("--batch", type=int, default=2048, help="Batch size for -b (default: 2048).")
+    parser.add_argument("--ubatch", type=int, default=512, help="Physical micro-batch size for -ub (default: 512).")
+    parser.add_argument("--load-mode", default="auto", help="Model loading mode for -lm (default: auto; skip = omit -lm).")
     parser.add_argument("--extra-args", default="", help="Extra flags passed through to the llama.cpp binary, as one quoted string (e.g. \"-ot per_layer_token_embd=CPU -ncmoe 30 -lzm on\").")
     parser.add_argument("--server", type=Path, default=LLAMA_SERVER, help="Path to llama-server.exe.")
     parser.add_argument("--device", default=None, help="Optional -dev device filter (e.g. Vulkan0).")
@@ -138,6 +131,50 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--port", type=int, default=18081, help="Local server port (default: 18081).")
     parser.add_argument("--out", type=Path, default=None, help="Output JSON path.")
     return parser.parse_args()
+
+
+def build_server_cmd(args: argparse.Namespace, gguf_path: Path) -> list[str]:
+    """Build the llama-server command line for NIAH."""
+    cmd = [
+        str(args.server),
+        "-m",
+        str(gguf_path),
+        "-ngl",
+        str(args.ngl),
+        "-fa",
+        "on",
+        "-c",
+        str(args.ctx),
+        "-ctk",
+        args.ctk,
+        "-ctv",
+        args.ctv,
+        "--host",
+        "127.0.0.1",
+        "--port",
+        str(args.port),
+        "--jinja",
+        "--reasoning-format",
+        "deepseek",
+        "--reasoning",
+        "off",
+    ]
+    load_mode = args.load_mode if args.load_mode is not None else "auto"
+    if load_mode != "skip":
+        cmd.extend(["-lm", load_mode])
+    if server_supports_flag(Path(args.server), "--no-cache-prompt"):
+        cmd.append("--no-cache-prompt")
+    if args.np is not None:
+        cmd.extend(["-np", str(args.np)])
+    if args.batch is not None:
+        cmd.extend(["-b", str(args.batch)])
+    if args.ubatch is not None:
+        cmd.extend(["-ub", str(args.ubatch)])
+    if args.device:
+        cmd.extend(["-dev", args.device])
+    if args.extra_args:
+        cmd.extend(parse_extra_args(args.extra_args))
+    return cmd
 
 
 def wait_for_external(base_url: str, timeout_s: float = 30.0) -> None:
@@ -187,7 +224,11 @@ def main() -> int:
     log_path = out_path.with_suffix(".server.log")
 
     base_url = args.base_url.rstrip("/") if args.base_url else f"http://127.0.0.1:{args.port}"
+    load_mode = args.load_mode if args.load_mode is not None else "auto"
+    server_cmd: list[str] | str = build_server_cmd(args, gguf_path) if gguf_path is not None else f"external:{base_url}"
+    driver_version = get_driver_version()
     results: list[dict[str, Any]] = []
+    has_error = False
     t_suite_start = time.monotonic()
 
     proc: subprocess.Popen[str] | None = None
@@ -196,43 +237,10 @@ def main() -> int:
         if external:
             wait_for_external(base_url, timeout_s=30.0)
         else:
-            assert gguf_path is not None
-            cmd = [
-                str(args.server),
-                "-m",
-                str(gguf_path),
-                "-ngl",
-                str(args.ngl),
-                "-fa",
-                "on",
-                "-c",
-                str(args.ctx),
-                "-ctk",
-                args.ctk,
-                "-ctv",
-                args.ctv,
-                "--host",
-                "127.0.0.1",
-                "--port",
-                str(args.port),
-                "--reasoning-format",
-                "deepseek",
-                "--reasoning",
-                "off",
-            ]
-            load_mode = args.load_mode if args.load_mode is not None else ("none" if args.ngl >= 99 else "auto")
-            cmd.extend(["-lm", load_mode])
-            if args.np is not None:
-                cmd.extend(["-np", str(args.np)])
-            if args.batch is not None:
-                cmd.extend(["-b", str(args.batch), "-ub", str(args.batch)])
-            if args.device:
-                cmd.extend(["-dev", args.device])
-            if args.extra_args:
-                cmd.extend(shlex.split(args.extra_args, posix=False))
+            assert isinstance(server_cmd, list)
             log_file = log_path.open("w", encoding="utf-8", errors="replace")
-            proc = subprocess.Popen(cmd, stdout=log_file, stderr=subprocess.STDOUT, text=True)
-            wait_for_health(base_url, timeout_s=90.0)
+            proc = subprocess.Popen(server_cmd, stdout=log_file, stderr=subprocess.STDOUT, text=True)
+            wait_for_health(base_url, timeout_s=90.0, proc=proc)
 
         para_counts = {length: find_paragraph_count(base_url, length, args.chars_per_tok) for length in lengths}
 
@@ -258,24 +266,26 @@ def main() -> int:
                     f"Question: What is the exact 6-digit emergency override passkey for cluster {cluster_id} "
                     "mentioned in the logs above? Reply with ONLY the 6 digits."
                 )
-                payload = {
+                payload: dict[str, Any] = {
                     "model": model_stem,
                     "messages": [{"role": "user", "content": prompt}],
                     "temperature": 0,
                     "seed": 42,
                     "max_tokens": 64,
                 }
+                if not external:
+                    payload["cache_prompt"] = False
 
                 t0 = time.monotonic()
                 try:
                     resp = post_json(f"{base_url}/v1/chat/completions", payload, timeout_s=240.0)
                     wall_s = round(time.monotonic() - t0, 2)
                     choice = (resp.get("choices") or [{}])[0]
+                    finish_reason = choice.get("finish_reason")
                     content = ((choice.get("message") or {}).get("content") or "").strip()
                     usage = resp.get("usage") or {}
                     timings = resp.get("timings") or {}
-                    digits = re.findall(r"\b\d{6}\b", content)
-                    passed = passkey in digits or passkey in content
+                    passed = score_response(content, passkey, finish_reason)
                     results.append(
                         {
                             "target_tokens": length,
@@ -283,6 +293,7 @@ def main() -> int:
                             "cluster_id": cluster_id,
                             "expected": passkey,
                             "passed": passed,
+                            "finish_reason": finish_reason,
                             "prompt_tokens": usage.get("prompt_tokens"),
                             "wall_s": wall_s,
                             "prompt_tok_s": timings.get("prompt_per_second"),
@@ -291,6 +302,7 @@ def main() -> int:
                         }
                     )
                 except Exception as exc:
+                    has_error = True
                     wall_s = round(time.monotonic() - t0, 2)
                     results.append(
                         {
@@ -299,6 +311,7 @@ def main() -> int:
                             "cluster_id": cluster_id,
                             "expected": passkey,
                             "passed": False,
+                            "finish_reason": "error",
                             "prompt_tokens": None,
                             "wall_s": wall_s,
                             "prompt_tok_s": None,
@@ -324,12 +337,20 @@ def main() -> int:
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "model_path": str(gguf_path) if gguf_path else base_url,
             "model_name": model_label,
+            "driver_version": driver_version,
+            "server_cmd": server_cmd,
             "ngl": args.ngl,
             "ctx": args.ctx,
             "ctk": args.ctk,
             "ctv": args.ctv,
             "np": args.np,
+            "batch": args.batch,
+            "ubatch": args.ubatch,
+            "load_mode": load_mode,
+            "extra_args": args.extra_args,
             "device": args.device,
+            "chars_per_tok": args.chars_per_tok,
+            "lengths": lengths,
             "passed": passed_total,
             "total": len(results),
             "total_wall_s": total_wall_s,
@@ -351,7 +372,7 @@ def main() -> int:
             f"| {r['target_tokens']} | {ptok} | {r['depth_pct']}% | "
             f"{'PASS' if r['passed'] else 'FAIL'} | {pps} | {r['wall_s']:.2f} | {r['response'][:40]} |"
         )
-    return 0
+    return 1 if has_error else 0
 
 
 if __name__ == "__main__":

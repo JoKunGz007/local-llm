@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import argparse
 import json
-import shlex
 import subprocess
 import sys
 import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+
+from bench_cap import get_driver_version, parse_extra_args
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -73,7 +74,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--ctv", default=None, help="KV cache type for V (-ctv), e.g. q8_0.")
     parser.add_argument("--bench", type=Path, default=LLAMA_BENCH, help="Path to llama-bench.exe.")
     parser.add_argument("--device", default=None, help="Optional -dev device filter (e.g. Vulkan0).")
-    parser.add_argument("--load-mode", default=None, help="Model loading mode for -lm (default: none when --ngl >= 99, else auto).")
+    parser.add_argument("--load-mode", default="auto", help="Model loading mode for -lm (default: auto).")
+    parser.add_argument("--batch", type=int, default=None, help="Batch size for -b (optional).")
+    parser.add_argument("--ubatch", type=int, default=None, help="Micro-batch size for -ub (optional).")
     parser.add_argument("--extra-args", default="", help="Extra flags passed through to the llama.cpp binary, as one quoted string (e.g. \"-ot per_layer_token_embd=CPU -ncmoe 30 -lzm on\").")
     parser.add_argument(
         "--out",
@@ -138,8 +141,12 @@ def main() -> int:
         "-o",
         "json",
     ]
-    load_mode = args.load_mode if args.load_mode is not None else ("none" if args.ngl >= 99 else "auto")
+    load_mode = args.load_mode
     cmd.extend(["-lm", load_mode])
+    if args.batch is not None:
+        cmd.extend(["-b", str(args.batch)])
+    if args.ubatch is not None:
+        cmd.extend(["-ub", str(args.ubatch)])
     if args.ctk:
         cmd.extend(["-ctk", args.ctk])
     if args.ctv:
@@ -147,7 +154,7 @@ def main() -> int:
     if args.device:
         cmd.extend(["-dev", args.device])
     if args.extra_args:
-        cmd.extend(shlex.split(args.extra_args, posix=False))
+        cmd.extend(parse_extra_args(args.extra_args))
 
     t0 = time.monotonic()
     poller.start()
@@ -190,6 +197,12 @@ def main() -> int:
             "depths": args.depths,
             "ctk": args.ctk,
             "ctv": args.ctv,
+            "batch": args.batch,
+            "ubatch": args.ubatch,
+            "load_mode": load_mode,
+            "extra_args": args.extra_args,
+            "driver_version": get_driver_version(),
+            "cmd": cmd,
             "elapsed_s": elapsed_s,
         },
         "vram": {

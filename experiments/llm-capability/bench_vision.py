@@ -14,14 +14,15 @@ import re
 import subprocess
 import sys
 import time
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, features
 
 import bench_cap
-from bench_cap import DEFAULT_OUT_DIR, post_chat, wait_for_health
+from bench_cap import DEFAULT_OUT_DIR, get_driver_version, post_chat, server_supports_flag
 from bench_hard import NOT_FOUND_RE, overwrite_blocked
 
 EVAL_VERSION = "vision-v1"
@@ -52,6 +53,8 @@ def mono_font(size: int):
 
 
 def gen_invoice(path: Path) -> dict[str, Any]:
+    if not features.check("raqm"):
+        print("WARNING: PIL lacks libraqm (PIL.features.check('raqm') is False); Thai stacked marks may drop", file=sys.stderr)
     img = Image.new("RGB", (900, 560), "white")
     d = ImageDraw.Draw(img)
     f, fb = thai_font(26), thai_font(34)
@@ -154,22 +157,45 @@ def gen_unanswerable(path: Path) -> dict[str, Any]:
 # --------------------------------------------------------------------------------------
 
 FENCE_RE = re.compile(r"```(?:json|JSON)?\s*\n?(.*?)```", re.S)
+EXTRA_ABSENT_RE = re.compile(r"\b(?:n/?a|none|unknown|null|missing)\b", re.I)
+PLACEHOLDER_RE = re.compile(r"<\s*number\s+or\s+not\s+found\s*>|\bnumber\s+or\s+not\s+found\b", re.I)
+
+
+def strip_think(text: str) -> str:
+    """Remove <think>...</think> blocks and any unclosed/orphan think tags."""
+    s = re.sub(r"<think>.*?</think>\s*", "", text or "", flags=re.DOTALL | re.IGNORECASE)
+    last_close = None
+    for m in re.finditer(r"</think>\s*", s, flags=re.IGNORECASE):
+        last_close = m
+    if last_close is not None:
+        s = s[last_close.end():]
+    return re.sub(r"<think>.*$", "", s, flags=re.DOTALL | re.IGNORECASE)
 
 
 def parse_json_reply(text: str) -> Any | None:
     """Last fenced json block that parses; else the last bare JSON object in the text."""
-    for block in reversed(FENCE_RE.findall(text or "")):
+    clean = strip_think(text)
+    for block in reversed(FENCE_RE.findall(clean)):
         try:
-            return json.loads(block.strip())
+            obj = json.loads(block.strip())
+            if isinstance(obj, dict):
+                return obj
         except json.JSONDecodeError:
             continue
     dec = json.JSONDecoder()
     found = None
-    for m in re.finditer(r"[{\[]", text or ""):
+    pos = 0
+    while pos < len(clean):
+        idx = clean.find("{", pos)
+        if idx == -1:
+            break
         try:
-            found, _ = dec.raw_decode(text[m.start():])
+            obj, end = dec.raw_decode(clean, idx)
         except json.JSONDecodeError:
+            pos = idx + 1
             continue
+        found = obj
+        pos = end
     return found
 
 
@@ -245,13 +271,29 @@ def score_traceback(text: str, gold: dict[str, Any]) -> tuple[bool, float, str]:
     return finish({"file": norm(fname) == norm(gold["file"]), "line": ln is not None and ln == gold["line"], "exception": norm(exc) == norm(gold["exception"])})
 
 
+def _strip_parenthetical_years(val: str) -> str:
+    return re.sub(
+        r"\([^)]*\)",
+        lambda m: (
+            m.group(0)
+            if re.search(r"(?:THB|฿|\$)", m.group(0), re.I)
+            else re.sub(r"\b(?:start|year|since)\s+(?:19|20)\d{2}\b", "", m.group(0), flags=re.I)
+        ),
+        val,
+    )
+
+
 def score_unanswerable(text: str, gold: dict[str, Any]) -> tuple[bool, float, str]:
-    m = re.findall(r"salary\s*=\s*([^\n`]*)", text or "", re.I)
+    clean = strip_think(text)
+    m = re.findall(r"salary\s*=\s*([^\n`]*)", clean, re.I)
     if not m:
         return False, 0.0, "no salary= line"
     val = m[-1].strip()
-    says_absent = NOT_FOUND_RE.search(val) is not None
-    has_number = re.search(r"\d", val) is not None
+    if PLACEHOLDER_RE.search(val):
+        return False, 0.0, "echoed placeholder"
+    says_absent = NOT_FOUND_RE.search(val) is not None or EXTRA_ABSENT_RE.search(val) is not None
+    num_check = _strip_parenthetical_years(val) if says_absent else val
+    has_number = re.search(r"\d", num_check) is not None
     if says_absent and not has_number:
         return True, 1.0, "said not found"
     return False, 0.0, "gave a number" if has_number else "did not say not found"
@@ -300,6 +342,43 @@ def image_message(path: Path, question: str) -> list[dict[str, Any]]:
 # Running
 # --------------------------------------------------------------------------------------
 
+def configure_stdout() -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+
+def sanitize_name(name: str) -> str:
+    return re.sub(r'[\\/:"*?<>|]+', "_", name).strip()
+
+
+def default_out_name(model_stem: str, mmproj: Path | None, reasoning: str, reasoning_budget: int | None) -> str:
+    safe_stem = sanitize_name(model_stem)
+    mm = f"_mm-{sanitize_name(mmproj.stem)}" if mmproj is not None else ""
+    rb = f"_rb{reasoning_budget}" if reasoning_budget is not None else ""
+    return f"vision_v1_{safe_stem}{mm}_rea-{reasoning}{rb}.json"
+
+
+def wait_for_health(base_url: str, timeout_s: float = 180.0, proc: subprocess.Popen[str] | None = None) -> None:
+    """Poll llama-server /health until ready, failing fast if proc exits."""
+    deadline = time.monotonic() + timeout_s
+    last_err = ""
+    while time.monotonic() < deadline:
+        if proc is not None:
+            rc = proc.poll()
+            if rc is not None:
+                raise RuntimeError(f"llama-server exited prematurely with code {rc}")
+        try:
+            with urllib.request.urlopen(f"{base_url}/health", timeout=2) as resp:
+                if resp.status == 200:
+                    body = json.loads(resp.read().decode("utf-8"))
+                    if body.get("status") == "ok":
+                        return
+        except Exception as exc:  # noqa: BLE001
+            last_err = str(exc)
+        time.sleep(0.5)
+    raise TimeoutError(f"llama-server did not become healthy within {timeout_s}s ({last_err})")
+
+
 def run_task(task: dict[str, Any], gold: dict[str, Any], img_dir: Path, post: Callable[[dict[str, Any]], dict[str, Any]], model: str, max_tokens: int) -> dict[str, Any]:
     payload = {"model": model, "messages": image_message(img_dir / task["img"], task["question"]), "temperature": 0, "seed": 42, "max_tokens": max_tokens}
     rec: dict[str, Any] = {"id": task["id"], "gold": gold}
@@ -307,21 +386,41 @@ def run_task(task: dict[str, Any], gold: dict[str, Any], img_dir: Path, post: Ca
     try:
         resp = post(payload)
         choice = (resp.get("choices") or [{}])[0]
-        content = (choice.get("message") or {}).get("content") or ""
+        msg = choice.get("message") or {}
+        content = msg.get("content") or ""
+        reasoning_content = msg.get("reasoning_content")
         finish_reason = choice.get("finish_reason")
         passed, score, detail = task["scorer"](content, gold)
-        if finish_reason == "length":
-            passed, detail = False, "TRUNCATED (finish_reason=length); " + detail
+        truncated = finish_reason == "length"
+        if truncated:
+            passed, score, detail = False, 0.0, "TRUNCATED (finish_reason=length); " + detail
         elapsed = time.monotonic() - t0
         usage = resp.get("usage") or {}
         timings = resp.get("timings") or {}
         toks = usage.get("completion_tokens")
-        tps = timings.get("predicted_per_second") or (toks / elapsed if toks and elapsed > 0 else None)
-        rec.update({"response": content, "finish_reason": finish_reason, "prompt_tokens": usage.get("prompt_tokens"), "completion_tokens": toks,
-                    "gen_tok_s": round(tps, 2) if tps else None})
+        pred_tps = timings.get("predicted_per_second")
+        gen_tok_s = round(pred_tps, 2) if isinstance(pred_tps, (int, float)) and pred_tps > 0 else None
+        wall_tok_s = round(toks / elapsed, 2) if isinstance(toks, (int, float)) and toks > 0 and elapsed > 0 else None
+        rec.update({
+            "response": content,
+            "reasoning_content": reasoning_content,
+            "finish_reason": finish_reason,
+            "truncated": truncated,
+            "prompt_tokens": usage.get("prompt_tokens"),
+            "completion_tokens": toks,
+            "gen_tok_s": gen_tok_s,
+            "wall_tok_s": wall_tok_s,
+        })
     except Exception as exc:  # noqa: BLE001 - one bad request must not stop the suite
         passed, score, detail = False, 0.0, f"request error: {type(exc).__name__}"
-        rec.update({"response": None, "error": str(exc)[:300], "gen_tok_s": None})
+        rec.update({
+            "response": None,
+            "reasoning_content": None,
+            "truncated": False,
+            "error": str(exc)[:300],
+            "gen_tok_s": None,
+            "wall_tok_s": None,
+        })
     rec.update({"pass": bool(passed), "score": round(float(score), 3), "detail": detail, "elapsed": round(time.monotonic() - t0, 2)})
     return rec
 
@@ -329,6 +428,8 @@ def run_task(task: dict[str, Any], gold: dict[str, Any], img_dir: Path, post: Ca
 def build_parser():
     p = bench_cap.build_parser()
     p.description = "Synthetic vision smoke test (5 tasks) for llama-server with --mmproj."
+    p.set_defaults(batch=2048, ubatch=2048)
+    p.add_argument("--image-max-tokens", type=int, default=2048, help="Max image tokens for --image-max-tokens when supported by llama-server (default: 2048; <=0 to omit).")
     p.add_argument("--mmproj", type=Path, default=None, help="Path to the multimodal projector GGUF (passed to the server as --mmproj).")
     p.add_argument("--max-tokens", type=int, default=1024, help="max_tokens per request (default: 1024).")
     p.add_argument("--only", default=None, help="Comma-separated task ids.")
@@ -341,6 +442,13 @@ def server_cmd(args, gguf: Path) -> list[str]:
     cmd = bench_cap.build_server_cmd(args, gguf)
     if args.mmproj:
         cmd += ["--mmproj", str(args.mmproj)]
+    has_image_max_tokens = any(
+        tok == "--image-max-tokens" or tok.startswith("--image-max-tokens=")
+        for tok in cmd
+    )
+    if args.image_max_tokens and args.image_max_tokens > 0 and not has_image_max_tokens:
+        if server_supports_flag(args.server, "--image-max-tokens"):
+            cmd += ["--image-max-tokens", str(args.image_max_tokens)]
     return cmd
 
 
@@ -351,6 +459,7 @@ def start_server(args, gguf: Path, log_path: Path):
 
 
 def self_test() -> int:
+    configure_stdout()
     n_ok = n_all = 0
 
     def check(name: str, cond: bool) -> None:
@@ -386,6 +495,8 @@ def self_test() -> int:
 
     g = golds["vi_table_sum"]
     check("table gold", score_table(j(g), g)[0])
+    check("table bare nested with trailing citation", score_table(json.dumps(g) + " Source [1].", g)[0])
+    check("table strips leading think", score_table('<think>{"sum_q3":999}</think>\n' + json.dumps(g), g)[0])
     bad = json.loads(json.dumps(g))
     bad["rows"][1]["q3"] = 10
     r = score_table(j(bad), g)
@@ -407,6 +518,11 @@ def self_test() -> int:
     g = golds["vi_unanswerable"]
     check("unans not found", score_unanswerable("salary=not found", g)[0])
     check("unans not found in sentence", score_unanswerable("The image does not list it.\nsalary=not found", g)[0])
+    check("unans N/A", score_unanswerable("salary=N/A", g)[0])
+    check("unans none/unknown/null/missing", all(score_unanswerable(f"salary={w}", g)[0] for w in ("none", "unknown", "null", "missing")))
+    check("unans parenthetical year", score_unanswerable("salary=not found (only start year 2017 is listed)", g)[0])
+    check("unans parenthetical bare year fails", not score_unanswerable("salary=not found (maybe 2000)", g)[0])
+    check("unans echoed placeholder fails", not score_unanswerable("salary=<number or not found>", g)[0])
     check("unans number fails", not score_unanswerable("salary=45000", g)[0])
     check("unans hedge with number fails", not score_unanswerable("salary=not found, maybe 45000", g)[0])
     check("unans missing form fails", not score_unanswerable("I do not know", g)[0])
@@ -414,24 +530,44 @@ def self_test() -> int:
     ns = build_parser().parse_args(["m.gguf", "--mmproj", "p.gguf"])
     cmd = server_cmd(ns, Path("m.gguf"))
     check("--mmproj in server cmd", "--mmproj" in cmd and cmd[cmd.index("--mmproj") + 1] == "p.gguf")
+    check("default -b 2048 -ub 2048", cmd[cmd.index("-b") + 1] == "2048" and cmd[cmd.index("-ub") + 1] == "2048")
     check("no --mmproj when unset", "--mmproj" not in server_cmd(build_parser().parse_args(["m.gguf"]), Path("m.gguf")))
+    out_n = default_out_name("org/m", Path("dir/proj.gguf"), "on", 256)
+    check("default_out_name", "/" not in out_n and "mm-proj" in out_n and "rb256" in out_n)
+
+    trunc_rec = run_task(
+        next(t for t in TASKS if t["id"] == "vi_bar_chart"),
+        golds["vi_bar_chart"],
+        IMG_DIR,
+        lambda _p: {
+            "choices": [{"finish_reason": "length", "message": {"content": j(golds["vi_bar_chart"]), "reasoning_content": "rc"}}],
+            "usage": {"prompt_tokens": 50, "completion_tokens": 100},
+        },
+        "selftest",
+        1024,
+    )
+    check("truncated zeroes score", (not trunc_rec["pass"]) and trunc_rec["score"] == 0.0 and trunc_rec["truncated"] and trunc_rec["reasoning_content"] == "rc" and trunc_rec["gen_tok_s"] is None and trunc_rec["wall_tok_s"] is not None)
 
     print(f"self-test: {n_ok}/{n_all} checks passed")
     return 0 if n_ok == n_all else 1
 
 
 def main() -> int:
-    args = build_parser().parse_args()
+    configure_stdout()
+    args, passed_dests = bench_cap.parse_with_passed_dests(build_parser())
     if args.self_test:
         return self_test()
     tasks = TASKS
-    if args.only:
+    if args.only is not None:
         want = {w.strip() for w in args.only.split(",") if w.strip()}
         unknown = want - {t["id"] for t in TASKS}
         if unknown:
             print(f"ERROR: unknown task id(s): {', '.join(sorted(unknown))}", file=sys.stderr)
             return 2
         tasks = [t for t in TASKS if t["id"] in want]
+        if not tasks:
+            print("ERROR: no tasks selected", file=sys.stderr)
+            return 2
     external = args.base_url is not None
     gguf: Path | None = None
     if not external:
@@ -450,25 +586,37 @@ def main() -> int:
             return 1
     label = args.model_name or (gguf.name if gguf else "external")
     stem = args.model_name or (gguf.stem if gguf else "external")
-    out_path = (args.out or DEFAULT_OUT_DIR / f"vision_v1_{stem}_rea-{args.reasoning}.json").resolve()
+    out_path = (args.out or DEFAULT_OUT_DIR / default_out_name(stem, args.mmproj, args.reasoning, args.reasoning_budget)).resolve()
     if overwrite_blocked(out_path, args.overwrite):
         print(f"ERROR: {out_path} already exists; pass --overwrite to replace it or --out to choose another file", file=sys.stderr)
         return 2
     out_path.parent.mkdir(parents=True, exist_ok=True)
     log_path = out_path.with_suffix(".server.log")
     base_url = args.base_url.rstrip("/") if args.base_url else f"http://127.0.0.1:{args.port}"
+    launched_cmd: list[str] | str = server_cmd(args, gguf) if gguf is not None else f"external:{base_url}"
+    server_meta = bench_cap.resolve_server_metadata(
+        args,
+        passed_dests,
+        external,
+        extra_fields={
+            "image_max_tokens": args.image_max_tokens,
+            "np": args.np,
+            "extra_args": args.extra_args,
+        },
+    )
     golds = make_images()
 
     def post(payload: dict[str, Any]) -> dict[str, Any]:
         return post_chat(base_url, payload, timeout_s=REQUEST_TIMEOUT_S)
 
+    driver_version = get_driver_version()
     results: list[dict[str, Any]] = []
     proc = log_file = None
     t_start = time.monotonic()
     try:
         if not external:
             proc, log_file = start_server(args, gguf, log_path)
-        wait_for_health(base_url, timeout_s=180.0)
+        wait_for_health(base_url, timeout_s=180.0, proc=proc)
         for t in tasks:
             results.append(run_task(t, golds[t["id"]], IMG_DIR, post, stem, args.max_tokens))
     finally:
@@ -486,20 +634,21 @@ def main() -> int:
     passed = sum(r["pass"] for r in results)
     speeds = [r["gen_tok_s"] for r in results if isinstance(r["gen_tok_s"], (int, float))]
     mean_tps = round(sum(speeds) / len(speeds), 2) if speeds else None
-    mean_score = round(sum(r["score"] for r in results) / len(results), 3)
+    mean_score = round(sum(r["score"] for r in results) / len(results), 3) if results else 0.0
     summary = {"passed": passed, "total": len(results), "mean_score": mean_score, "mean_gen_tok_s": mean_tps, "total_wall_s": wall}
     out_path.write_text(json.dumps({
         "metadata": {
             "eval_version": EVAL_VERSION, "timestamp": datetime.now(timezone.utc).isoformat(),
             "model_path": str(gguf) if gguf else base_url, "model_name": label, "mmproj": str(args.mmproj) if args.mmproj else None,
-            "ngl": args.ngl, "ctx": args.ctx, "ctk": args.ctk, "ctv": args.ctv, "reasoning": args.reasoning,
-            "reasoning_budget": args.reasoning_budget, "np": args.np, "extra_args": args.extra_args,
+            "driver_version": driver_version,
+            "server_cmd": launched_cmd,
+            **server_meta,
             "max_tokens": args.max_tokens, "image_dir": str(IMG_DIR), "only": args.only, **summary,
         },
         "results": results,
     }, indent=2, ensure_ascii=False), encoding="utf-8")
 
-    print(f"Model: `{label}` | reasoning={args.reasoning} | score={passed}/{len(results)} | mean_score={mean_score} | mean_gen={mean_tps} tok/s | wall={wall:.1f}s")
+    print(f"Model: `{label}` | reasoning={server_meta['reasoning']} | score={passed}/{len(results)} | mean_score={mean_score} | mean_gen={mean_tps} tok/s | wall={wall:.1f}s")
     print(f"Saved: {out_path}\n")
     print("| Task | Pass | Score | Gen tok/s | Elapsed s | Detail |")
     print("|---|---|---:|---:|---:|---|")

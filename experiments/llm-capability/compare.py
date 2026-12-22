@@ -5,14 +5,19 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import re
 import sys
 from pathlib import Path
 from typing import Any
+
+import bench_cap
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 HARD_DIFF_KEYS = (
     "eval_version",
+    "ngl",
     "ctx",
     "ctk",
     "ctv",
@@ -20,19 +25,28 @@ HARD_DIFF_KEYS = (
     "reasoning_budget",
     "temperature",
     "seed",
+    "max_tokens",
+    "max_tokens_by_category",
+    "long_tokens",
+    "batch",
+    "ubatch",
+    "load_mode",
     "grounding_prompt",
     "only",
     "en_chars_per_token",
     "driver_version",
-    "server_cmd",
 )
 
 SPEED_FLAG_KEYS = (
+    "-m",
     "-ncmoe",
     "--n-cpu-moe",
     "-b",
     "-ub",
+    "-c",
     "--spec-type",
+    "--spec-draft-n-max",
+    "--spec-draft-p-min",
     "-ctk",
     "-ctv",
     "--ple",
@@ -44,7 +58,53 @@ SPEED_FLAG_KEYS = (
     "--lazy-mode",
     "--fit",
     "-ngl",
+    "-ot",
+    "-t",
+    "-tb",
+    "-cram",
+    "-np",
+    "-fa",
+    "--no-cache-prompt",
 )
+
+HARD_CMD_FLAG_KEYS = SPEED_FLAG_KEYS + (
+    "--reasoning",
+    "--reasoning-format",
+    "--reasoning-budget",
+    "--jinja",
+)
+
+CMD_FLAG_ALIASES = {
+    "--model": "-m",
+    "--n-cpu-moe": "-ncmoe",
+    "--ncmoe": "-ncmoe",
+    "--load-mode": "-lm",
+    "--lm": "-lm",
+    "--lazy-mode": "-lzm",
+    "--lzm": "-lzm",
+    "--ctx-size": "-c",
+    "--batch-size": "-b",
+    "--ubatch-size": "-ub",
+    "--ub": "-ub",
+    "--gpu-layers": "-ngl",
+    "--n-gpu-layers": "-ngl",
+    "--ngl": "-ngl",
+    "--cache-type-k": "-ctk",
+    "--ctk": "-ctk",
+    "--cache-type-v": "-ctv",
+    "--ctv": "-ctv",
+    "--override-tensor": "-ot",
+    "--ot": "-ot",
+    "--threads": "-t",
+    "--threads-batch": "-tb",
+    "--tb": "-tb",
+    "--cache-ram": "-cram",
+    "--cram": "-cram",
+    "--parallel": "-np",
+    "--np": "-np",
+    "--flash-attn": "-fa",
+    "--fa": "-fa",
+}
 
 
 def detect_kind(data: dict[str, Any]) -> str:
@@ -62,34 +122,45 @@ def _date_prefix(ts: Any) -> str | None:
     return ts[:10]
 
 
-def _parse_cmd_flags(cmd: list[str] | None, extra_args: str | None = None) -> dict[str, str]:
+def _is_flag_token(tok: str) -> bool:
+    return tok.startswith("-") and not re.fullmatch(r"-\d+(?:\.\d+)?", tok)
+
+
+def _parse_cmd_flags(
+    cmd: list[str] | None,
+    extra_args: str | None = None,
+    allowed_keys: tuple[str, ...] = SPEED_FLAG_KEYS,
+) -> dict[str, str]:
     """Extract normalized flag->value map from a server cmd list (plus extra_args fallback)."""
     tokens: list[str] = list(cmd or [])
     if not tokens and extra_args:
-        tokens = extra_args.split()
-    flags: dict[str, str] = {}
+        tokens = bench_cap.parse_extra_args(extra_args)
+    pairs: list[tuple[str, str]] = []
     i = 0
     while i < len(tokens):
         tok = tokens[i]
-        if tok.startswith("-"):
+        if _is_flag_token(tok):
             if "=" in tok:
                 k, v = tok.split("=", 1)
-                flags[k] = v
+                pairs.append((k, v))
                 i += 1
-            elif i + 1 < len(tokens) and not tokens[i + 1].startswith("-"):
-                flags[tok] = tokens[i + 1]
+            elif i + 1 < len(tokens) and not _is_flag_token(tokens[i + 1]):
+                pairs.append((tok, tokens[i + 1]))
                 i += 2
             else:
-                flags[tok] = "<set>"
+                pairs.append((tok, "<set>"))
                 i += 1
         else:
             i += 1
-    aliases = {"--n-cpu-moe": "-ncmoe", "--load-mode": "-lm", "--lazy-mode": "-lzm"}
+    allowed = set(allowed_keys)
     normalized: dict[str, str] = {}
-    for k, v in flags.items():
-        canon = aliases.get(k, k)
-        if k in SPEED_FLAG_KEYS or canon in SPEED_FLAG_KEYS:
-            normalized[canon] = v
+    for k, v in pairs:
+        canon = CMD_FLAG_ALIASES.get(k, k)
+        if k in allowed or canon in allowed:
+            if canon == "-ot" and canon in normalized:
+                normalized[canon] = f"{normalized[canon]},{v}"
+            else:
+                normalized[canon] = v
     return normalized
 
 
@@ -121,8 +192,25 @@ def _hard_red_flags(label: str, data: dict[str, Any]) -> list[str]:
         if reasoning_off:
             if "<think>" in content or "</think>" in content:
                 flags.append(f"[{label}] {tid}: <think>/</think> tag leaked into content with reasoning=off")
+            if isinstance(rc, str) and rc.strip():
+                flags.append(f"[{label}] {tid}: reasoning_content leaked ({len(rc)} chars) with reasoning=off")
             if ct > 2500:
                 flags.append(f"[{label}] {tid}: completion_tokens={ct} > 2500 with reasoning=off (possible uncapped thinking/loop)")
+            transcript = r.get("transcript")
+            if isinstance(transcript, list):
+                for idx, turn in enumerate(transcript):
+                    if not isinstance(turn, dict) or turn.get("role", "assistant") != "assistant":
+                        continue
+                    t_content = turn.get("content") or ""
+                    t_rc = turn.get("reasoning_content")
+                    if "<think>" in t_content or "</think>" in t_content:
+                        flags.append(
+                            f"[{label}] {tid}: transcript turn {idx} <think>/</think> tag leaked into content with reasoning=off"
+                        )
+                    if isinstance(t_rc, str) and t_rc.strip():
+                        flags.append(
+                            f"[{label}] {tid}: transcript turn {idx} reasoning_content leaked ({len(t_rc)} chars) with reasoning=off"
+                        )
 
         if truncated:
             flags.append(f"[{label}] {tid}: truncated (finish_reason={r.get('finish_reason')}, score={r.get('score')})")
@@ -133,6 +221,8 @@ def _hard_red_flags(label: str, data: dict[str, Any]) -> list[str]:
 
         if not content.strip() and isinstance(rc, str) and rc.strip():
             flags.append(f"[{label}] {tid}: empty content while reasoning_content is non-empty ({len(rc)} chars)")
+        elif r.get("empty_content_has_rc"):
+            flags.append(f"[{label}] {tid}: empty content while reasoning_content is non-empty (empty_content_has_rc=True)")
 
     return flags
 
@@ -154,22 +244,66 @@ def compare_hard(
         if bv != cv:
             confounders.append(f"metadata.{key}: {bv!r} -> {cv!r}")
 
+    bsc, csc = bm.get("server_cmd"), cm.get("server_cmd")
+    if isinstance(bsc, list) and isinstance(csc, list):
+        bf = _parse_cmd_flags(bsc, allowed_keys=HARD_CMD_FLAG_KEYS)
+        cf = _parse_cmd_flags(csc, allowed_keys=HARD_CMD_FLAG_KEYS)
+        for key in sorted(set(bf) | set(cf)):
+            bv_f, cv_f = bf.get(key, "<unset>"), cf.get(key, "<unset>")
+            if bv_f != cv_f:
+                confounders.append(f"server_cmd flag {key}: {bv_f} -> {cv_f}")
+    elif bsc != csc:
+        confounders.append(f"metadata.server_cmd: {bsc!r} -> {csc!r}")
+
     bd = _date_prefix(bm.get("timestamp"))
     cd = _date_prefix(cm.get("timestamp"))
     if bd and cd and bd != cd:
         confounders.append(f"timestamp date differs ({bd} vs {cd}): verify driver/env/RAM state")
 
+    b_tps, c_tps = bm.get("mean_gen_tok_s"), cm.get("mean_gen_tok_s")
+    if isinstance(b_tps, (int, float)) and isinstance(c_tps, (int, float)) and b_tps > 0 and c_tps > 0:
+        if abs(c_tps - b_tps) / b_tps > 0.25:
+            confounders.append(
+                f"mean_gen_tok_s differs by {(c_tps - b_tps) / b_tps * 100:+.1f}% ({b_tps:.2f} -> {c_tps:.2f} tok/s)"
+            )
+
     red_flags = _hard_red_flags(base_label, base) + _hard_red_flags(cand_label, cand)
 
     b_res = {r["id"]: r for r in base.get("results", []) if "id" in r}
     c_res = {r["id"]: r for r in cand.get("results", []) if "id" in r}
+    only_base = [tid for tid in b_res if tid not in c_res]
+    only_cand = [tid for tid in c_res if tid not in b_res]
+    if only_base or only_cand:
+        confounders.append(
+            f"task-ID mismatch: only in {base_label}={only_base}, only in {cand_label}={only_cand}"
+        )
     shared_ids = [tid for tid in b_res if tid in c_res]
 
+    drifts: list[tuple[str, int, int]] = []
     for tid in shared_ids:
         br, cr = b_res[tid], c_res[tid]
         if br.get("turns_used") == 1 and cr.get("turns_used") == 1:
             bpt, cpt = br.get("prompt_tokens"), cr.get("prompt_tokens")
             if isinstance(bpt, int) and isinstance(cpt, int) and bpt != cpt:
+                drifts.append((tid, bpt, cpt))
+
+    if drifts:
+        b_ecpt, c_ecpt = bm.get("en_chars_per_token"), cm.get("en_chars_per_token")
+        b_tcpt, c_tcpt = bm.get("thai_chars_per_token"), cm.get("thai_chars_per_token")
+        b_model = bm.get("model_name") or bm.get("model_path")
+        c_model = cm.get("model_name") or cm.get("model_path")
+        tok_diff = (
+            (isinstance(b_ecpt, (int, float)) and isinstance(c_ecpt, (int, float)) and abs(b_ecpt - c_ecpt) > 1e-6)
+            or (isinstance(b_tcpt, (int, float)) and isinstance(c_tcpt, (int, float)) and abs(b_tcpt - c_tcpt) > 1e-6)
+        )
+        model_diff = bool(b_model and c_model and b_model != c_model)
+        if tok_diff or (model_diff and len(drifts) >= 5):
+            red_flags.append(
+                f"[cross] model/tokenizer mismatch ({b_model or '?'} vs {c_model or '?'}): "
+                f"{len(drifts)} single-turn tasks differ in prompt_tokens"
+            )
+        else:
+            for tid, bpt, cpt in drifts:
                 delta = cpt - bpt
                 red_flags.append(f"[cross] {tid}: single-turn prompt_tokens drift {bpt} -> {cpt} ({delta:+d})")
 
@@ -208,18 +342,49 @@ def _speed_red_flags(label: str, data: dict[str, Any]) -> list[str]:
     flags: list[str] = []
     if "driver_version" not in data:
         flags.append(f"[{label}] missing driver_version (unverified against driver changes)")
+    if data.get("error") is not None:
+        flags.append(f"[{label}] error: {data['error']}")
+    se = data.get("server_exit")
+    depths = data.get("depths")
+    clean_win_terminate = (
+        se == 1
+        and data.get("error") is None
+        and isinstance(depths, dict)
+        and bool(depths)
+        and all(isinstance(dv, dict) and dv.get("tg_mean") is not None for dv in depths.values())
+    )
+    if se is not None and se != 0 and not data.get("server_terminated") and not clean_win_terminate:
+        flags.append(f"[{label}] server_exit={se} != 0")
+
+    top_ram = data.get("min_avail_ram_mb")
+    if isinstance(top_ram, (int, float)) and top_ram < 512.0:
+        flags.append(f"[{label}] min_avail_ram_mb={top_ram:.1f} < 512 MB (standby-cache thrash)")
+    load_peak = data.get("load_peak") or {}
+    lp_ram = load_peak.get("min_avail_ram_mb")
+    if isinstance(lp_ram, (int, float)) and lp_ram < 512.0:
+        flags.append(f"[{label}] load_peak min_avail_ram_mb={lp_ram:.1f} < 512 MB (standby-cache thrash)")
 
     phase_shared: list[float] = []
-    depths = data.get("depths", {})
+    if not depths:
+        flags.append(f"[{label}] depths is empty/None (incomplete or failed run)")
+        depths = {}
     for depth_key, dv in depths.items():
+        if dv is None:
+            flags.append(f"[{label}] depth={depth_key}: depth entry is None")
+            continue
+        if dv.get("pp_mean") is None or dv.get("tg_mean") is None:
+            flags.append(f"[{label}] depth={depth_key}: missing pp_mean/tg_mean (None depth)")
         sh = dv.get("peak_shared_mib")
         if isinstance(sh, (int, float)):
             phase_shared.append(float(sh))
             if sh >= 250.0:
                 flags.append(f"[{label}] depth={depth_key}: peak_shared_mib={sh:.1f} >= 250 (WDDM shared-VRAM spill)")
         acc = dv.get("draft_accept_mean")
-        if depth_key == "0" and isinstance(acc, (int, float)) and acc < 0.5:
-            flags.append(f"[{label}] depth=0: draft_accept_mean={acc:.3f} < 0.5 (raw-/completion MTP artefact)")
+        if isinstance(acc, (int, float)) and acc < 0.5:
+            flags.append(f"[{label}] depth={depth_key}: draft_accept_mean={acc:.3f} < 0.5 (low MTP draft acceptance)")
+        dv_ram = dv.get("min_avail_ram_mb")
+        if isinstance(dv_ram, (int, float)) and dv_ram < 512.0:
+            flags.append(f"[{label}] depth={depth_key}: min_avail_ram_mb={dv_ram:.1f} < 512 MB (standby-cache thrash)")
 
     top_sh = data.get("peak_shared_mib")
     if isinstance(top_sh, (int, float)) and phase_shared:
@@ -227,9 +392,29 @@ def _speed_red_flags(label: str, data: dict[str, Any]) -> list[str]:
         if top_sh > max_phase_sh + 50.0:
             flags.append(
                 f"[{label}] top-level peak_shared_mib={top_sh:.1f} > max in-phase ({max_phase_sh:.1f}) + 50 "
-                "(shutdown iGPU adapter-matching race)"
+                "(startup/shutdown iGPU adapter-matching race)"
             )
     return flags
+
+
+def _disk_thrash_ratio(a: Any, b: Any) -> float | None:
+    if not isinstance(a, (int, float)) or not isinstance(b, (int, float)):
+        return None
+    lo, hi = min(float(a), float(b)), max(float(a), float(b))
+    if hi <= 50.0:
+        return None
+    if lo > 0:
+        ratio = hi / lo
+        return ratio if ratio > 3.0 else None
+    return float("inf")
+
+
+def _format_disk_thrash_flag(metric: str, a: float, b: float, ratio: float) -> str:
+    if math.isinf(ratio):
+        a_str = "0" if a == 0 else f"{a:.1f}"
+        b_str = "0" if b == 0 else f"{b:.1f}"
+        return f"[cross] {metric} differs ({a_str} -> {b_str} MB, standby-cache thrash)"
+    return f"[cross] {metric} differs {ratio:.1f}x ({a:.1f} -> {b:.1f} MB, standby-cache thrash)"
 
 
 def compare_speed(
@@ -260,13 +445,27 @@ def compare_speed(
 
     red_flags = _speed_red_flags(base_label, base) + _speed_red_flags(cand_label, cand)
 
-    b_depths = base.get("depths", {})
-    c_depths = cand.get("depths", {})
+    bl_disk = (base.get("load_peak") or {}).get("disk_read_mb")
+    cl_disk = (cand.get("load_peak") or {}).get("disk_read_mb")
+    if (ratio := _disk_thrash_ratio(bl_disk, cl_disk)) is not None:
+        red_flags.append(_format_disk_thrash_flag("load_peak.disk_read_mb", float(bl_disk), float(cl_disk), ratio))
+
+    b_depths = base.get("depths") or {}
+    c_depths = cand.get("depths") or {}
     depth_keys = sorted(set(b_depths) | set(c_depths), key=lambda x: int(x) if x.isdigit() else 999999)
     metrics: list[dict[str, Any]] = []
     for dk in depth_keys:
-        bd = b_depths.get(dk, {})
-        cd = c_depths.get(dk, {})
+        bd = b_depths.get(dk) or {}
+        cd = c_depths.get(dk) or {}
+        if (ratio := _disk_thrash_ratio(bd.get("disk_read_mb"), cd.get("disk_read_mb"))) is not None:
+            red_flags.append(
+                _format_disk_thrash_flag(
+                    f"depth={dk}: disk_read_mb",
+                    float(bd["disk_read_mb"]),
+                    float(cd["disk_read_mb"]),
+                    ratio,
+                )
+            )
         metrics.append(
             {
                 "depth": dk,

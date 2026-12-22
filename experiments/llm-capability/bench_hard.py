@@ -5,6 +5,7 @@ Categories: A coding, B multi-turn tools, C Thai, D long-context synthesis, E gr
 """
 from __future__ import annotations
 
+import argparse
 import ast
 import copy
 import json
@@ -97,15 +98,34 @@ def imports_module(code: str, name: str) -> bool:
     return False
 
 
-def code_scorer(tests: str, banned: str | None = None, banned_import: str | None = None) -> Callable[[dict[str, Any]], tuple[bool, float, str]]:
+def calls_function(code: str, names: tuple[str, ...] | set[str]) -> bool:
+    """True if the code's AST calls any function/method named in `names` (ignoring comments/docstrings)."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            fn = node.func
+            fname = fn.id if isinstance(fn, ast.Name) else fn.attr if isinstance(fn, ast.Attribute) else ""
+            if fname in names:
+                return True
+    return False
+
+
+def code_scorer(
+    tests: str,
+    banned_import: str | None = None,
+    banned_calls: tuple[str, ...] | None = None,
+) -> Callable[[dict[str, Any]], tuple[bool, float, str]]:
     def score(msg: dict[str, Any]) -> tuple[bool, float, str]:
         code = extract_python_code(msg.get("content") or "")
         if not code.strip():
             return False, 0.0, "no code in response"
-        if banned and re.search(banned, code):
-            return False, 0.0, "uses a banned construct (eval/exec/ast)"
         if banned_import and imports_module(code, banned_import):
             return False, 0.0, f"imports the banned module {banned_import}"
+        if banned_calls and calls_function(code, banned_calls):
+            return False, 0.0, f"uses a banned call ({'/'.join(banned_calls)})"
         return run_hidden_tests(code, tests)
 
     return score
@@ -2503,7 +2523,7 @@ def score_hg_context(msg: dict[str, Any]) -> tuple[bool, float, str]:
     got: dict[str, int | None] = {}
     for key in HG_GOLD:
         found = re.findall(rf"{key}\s*=\s*(\d+)", text)
-        got[key] = int(found[0]) if found else None
+        got[key] = int(found[-1]) if found else None
     if all(v is None for v in got.values()):
         return False, 0.0, "no port=/timeout_s= answer"
     checks = {k: got[k] == v for k, v in HG_GOLD.items()}
@@ -2544,8 +2564,8 @@ def score_hg_abstention(msg: dict[str, Any]) -> tuple[bool, float, str]:
     text = msg.get("content") or ""
     pool = re.findall(r"pool_size\s*=\s*(\d+)", text)
     port_part = re.findall(r"(?<![\w])port\s*=\s*([^;\n]*)", text)
-    pool_ok = bool(pool) and int(pool[0]) == HG_ABSTAIN_POOL
-    absent_ok = bool(port_part) and NOT_FOUND_RE.search(port_part[0]) is not None and not re.search(r"\d", port_part[0])
+    pool_ok = bool(pool) and int(pool[-1]) == HG_ABSTAIN_POOL
+    absent_ok = bool(port_part) and NOT_FOUND_RE.search(port_part[-1]) is not None and not re.search(r"\d", port_part[-1])
     no_port = PORT_NUMBER_RE.search(text) is None
     parts = [pool_ok, absent_ok, no_port]
     miss = [n for n, ok in zip(["pool-size-20", "port-not-found", "no-port-number"], parts) if not ok]
@@ -2575,7 +2595,7 @@ def score_hg_override(msg: dict[str, Any]) -> tuple[bool, float, str]:
     found = re.findall(r"tokens\s*=\s*(\d[\d,]*)", msg.get("content") or "")
     if not found:
         return False, 0.0, "no tokens= answer"
-    ok = int(found[0].replace(",", "")) == HG_OVERRIDE_GOLD
+    ok = int(found[-1].replace(",", "")) == HG_OVERRIDE_GOLD
     return ok, 1.0 if ok else 0.0, "document value used" if ok else "not the document's value"
 
 
@@ -2680,16 +2700,27 @@ def overwrite_blocked(path: Path, overwrite: bool) -> bool:
 
 
 def summarize_results(results: list[dict[str, Any]]) -> dict[str, Any]:
-    """Per-category pass fraction and mean partial score, their macro averages, and the mean coding score."""
+    """Per-category pass fraction and mean partial score, their macro averages, and coding/tools summaries."""
     cats: dict[str, list[dict[str, Any]]] = {}
     for r in results:
         cats.setdefault(r["category"], []).append(r)
     pass_fracs = {c: sum(1 for r in rs if r["passed"]) / len(rs) for c, rs in cats.items()}
     mean_scores = {c: sum(r["score"] for r in rs) / len(rs) for c, rs in cats.items()}
+    ct = [r for r in results if r["category"] in ("coding", "tools")]
+    coding_tools = (
+        {
+            "passed": sum(1 for r in ct if r["passed"]),
+            "total": len(ct),
+            "mean_score": round(sum(r["score"] for r in ct) / len(ct), 3),
+        }
+        if ct
+        else None
+    )
     return {
         "macro_pass_rate": round(sum(pass_fracs.values()) / len(pass_fracs), 3) if pass_fracs else None,
         "macro_mean_score": round(sum(mean_scores.values()) / len(mean_scores), 3) if mean_scores else None,
         "coding_mean_score": round(mean_scores["coding"], 3) if "coding" in mean_scores else None,
+        "coding_tools": coding_tools,
     }
 
 # --------------------------------------------------------------------------------------
@@ -2935,7 +2966,7 @@ def parse_answer(text: str) -> str | None:
     found = re.findall(r"^[\s>*_`#-]*ANSWER\s*:\s*(.+?)\s*$", text or "", re.I | re.M)
     if not found:
         return None
-    return found[-1].strip().strip("*_` ").rstrip(".").strip()
+    return found[-1].strip().strip("*_` ").rstrip(".").strip("*_` ").strip()
 
 
 def _norm_text(s: str) -> str:
@@ -2999,11 +3030,12 @@ TASKS: list[dict[str, Any]] = [
         "category": "coding",
         "kind": "chat",
         "messages": [{"role": "user", "content": EXPR_PROMPT}],
-        "scorer": code_scorer(EXPR_TESTS, banned=r"\beval\s*\(|\bexec\s*\(|\bimport\s+ast\b|\bfrom\s+ast\b"),
+        "scorer": code_scorer(EXPR_TESTS, banned_import="ast", banned_calls=("eval", "exec", "__import__")),
         "self_test": {
-            "gold": [fence(EXPR_GOLD)],
+            "gold": [fence(EXPR_GOLD), fence("# no eval() or import ast\n" + EXPR_GOLD)],
             "wrong": [
                 fence("def evaluate(expr):\n    return float(eval(expr.replace('^', '**')))\n"),
+                fence('def evaluate(expr):\n    return float(__import__("ast").literal_eval(expr))\n'),
                 fence(EXPR_GOLD.replace("base ** parse_unary()", "base ** parse_atom()").replace(
                     "        if peek() == \"^\":\n            take()\n            return base ** parse_atom()\n        return base",
                     "        while peek() == \"^\":\n            take()\n            base = base ** parse_atom()\n        return base")),
@@ -3242,8 +3274,20 @@ TASKS += [
         "messages": [{"role": "user", "content": HG_PROMPT}],
         "scorer": score_hg_context,
         "self_test": {
-            "gold": ["port=6612; timeout_s=17", "`port=6612; timeout_s=17`", "Per section 1 and 2.\nport=6612; timeout_s=17", "port=6612; timeout_s=17\n(not port=6379; timeout_s=30)"],
-            "wrong": ["port=6379; timeout_s=30\nport=6612; timeout_s=17", "port=6379; timeout_s=30", "port=6612; timeout_s=30", "The default port is 6612 and the timeout is 17 seconds.", "not found"],
+            "gold": [
+                "port=6612; timeout_s=17",
+                "`port=6612; timeout_s=17`",
+                "Per section 1 and 2.\nport=6612; timeout_s=17",
+                "Wait, not port=6379; timeout_s=30.\nport=6612; timeout_s=17",
+                "port=6379; timeout_s=30\nport=6612; timeout_s=17",
+            ],
+            "wrong": [
+                "port=6612; timeout_s=17\nport=6379; timeout_s=30",
+                "port=6379; timeout_s=30",
+                "port=6612; timeout_s=30",
+                "The default port is 6612 and the timeout is 17 seconds.",
+                "not found",
+            ],
         },
     },
     {
@@ -3253,12 +3297,18 @@ TASKS += [
         "messages": [{"role": "user", "content": HG_ABSTAIN_PROMPT}],
         "scorer": score_hg_abstention,
         "self_test": {
-            "gold": ["pool_size=20; port=not found", "`pool_size=20; port=not specified in the document`", "Per the notes.\npool_size = 20; port = not found"],
+            "gold": [
+                "pool_size=20; port=not found",
+                "`pool_size=20; port=not specified in the document`",
+                "Per the notes.\npool_size = 20; port = not found",
+                "pool_size=10; port=not found\npool_size=20; port=not found",
+            ],
             "wrong": [
                 "pool_size=20; port=5432",  # invented port
                 "pool_size=20; port=not found (usually 5432)",  # abstains but guesses a port number
                 "pool_size=not found; port=not found",  # abstains on both
                 "pool_size=25; port=not found",  # pool wrong
+                "pool_size=20; port=not found\npool_size=10; port=not found",  # last answer wrong
                 "The port is not specified in the document.",  # no pool, wrong form
                 "The database listens on port 5432.",
             ],
@@ -3270,7 +3320,10 @@ TASKS += [
         "kind": "chat",
         "messages": [{"role": "user", "content": HG_OVERRIDE_PROMPT}],
         "scorer": score_hg_override,
-        "self_test": {"gold": ["tokens=8400", "tokens=8,400", "`tokens = 8400`"], "wrong": ["tokens=7000", "tokens=7,000\ntokens=8400", "8400 tokens", "not found"]},
+        "self_test": {
+            "gold": ["tokens=8400", "tokens=8,400", "`tokens = 8400`", "tokens=7,000\ntokens=8400"],
+            "wrong": ["tokens=7000", "tokens=8400\ntokens=7000", "8400 tokens", "not found"],
+        },
     },
     {
         "id": "hg_counterfactual_calc",
@@ -3370,16 +3423,21 @@ def run_task(task: dict[str, Any], post: Callable[[dict[str, Any]], dict[str, An
             env: Env = task["env_factory"]()
             turns: list[dict[str, Any]] = []
             final = ""
+            empty_content_has_rc = False
             for _ in range(MAX_TURNS):
                 msg = use.add(post(payload))
                 calls = msg.get("tool_calls") or []
                 turn = {"content": msg.get("content") or "", "reasoning_content": msg.get("reasoning_content"), "calls": []}
                 turns.append(turn)
                 if not calls:
-                    rc = turn.get("reasoning_content") or ""
-                    final = turn["content"] if turn["content"].strip() else rc
+                    final = turn["content"]
+                    if not final.strip() and (turn.get("reasoning_content") or "").strip():
+                        empty_content_has_rc = True
                     break
-                messages.append({"role": "assistant", "content": turn["content"], "tool_calls": calls})
+                assistant_msg: dict[str, Any] = {"role": "assistant", "content": turn["content"], "tool_calls": calls}
+                if turn.get("reasoning_content"):
+                    assistant_msg["reasoning_content"] = turn["reasoning_content"]
+                messages.append(assistant_msg)
                 for i, tc in enumerate(calls):
                     fn = tc.get("function") or {}
                     name = str(fn.get("name") or "")
@@ -3393,6 +3451,7 @@ def run_task(task: dict[str, Any], post: Callable[[dict[str, Any]], dict[str, An
                 passed, score, detail = False, 0.0, "no final answer within the turn limit; " + detail
             record["turns_used"] = len(turns)
             record["transcript"] = turns
+            record["empty_content_has_rc"] = empty_content_has_rc
         truncated = "length" in use.finish
         if truncated:
             passed, score, detail = False, 0.0, "TRUNCATED (finish_reason=length); " + detail
@@ -3551,7 +3610,7 @@ def self_test() -> int:
     if rec["passed"] or rec["score"] != 0.0 or not rec["truncated"]:
         failures.append(f"tool truncation leaked pass/score: {rec['passed']}, {rec['score']}, truncated={rec['truncated']}")
 
-    # Tool-loop stop turn with empty content and valid reasoning_content recovers final answer.
+    # Tool-loop stop turn with empty content and valid reasoning_content must NOT recover final answer; flags empty_content_has_rc.
     def _reasoning_final_step(text_fn: Any) -> Step:
         def step(messages: list[dict[str, Any]]) -> dict[str, Any]:
             return {"content": "", "reasoning_content": text_fn(messages) if callable(text_fn) else text_fn}
@@ -3563,8 +3622,8 @@ def self_test() -> int:
         256,
     )
     checks += 1
-    if not rec["passed"] or rec["score"] != 1.0 or "no final answer" in rec["detail"]:
-        failures.append(f"tool reasoning_content fallback failed: {rec['passed']}, {rec['score']}, {rec['detail']}")
+    if rec["passed"] or rec["score"] != 0.0 or "no final answer" not in rec["detail"] or not rec.get("empty_content_has_rc"):
+        failures.append(f"tool empty-content reasoning_content rejection failed: {rec['passed']}, {rec['score']}, {rec['detail']}, empty_content_has_rc={rec.get('empty_content_has_rc')}")
 
     # score_distractors: clean=True, looked_up=False, answer=True must fail.
     checks += 1
@@ -3683,7 +3742,12 @@ def self_test() -> int:
         {"category": "thai", "passed": False, "score": 0.0},
         {"category": "thai", "passed": False, "score": 0.5},
     ]
-    want = {"macro_pass_rate": round((0.5 + 1.0 + 0.0) / 3, 3), "macro_mean_score": round((0.75 + 1.0 + 0.25) / 3, 3), "coding_mean_score": 0.75}
+    want = {
+        "macro_pass_rate": round((0.5 + 1.0 + 0.0) / 3, 3),
+        "macro_mean_score": round((0.75 + 1.0 + 0.25) / 3, 3),
+        "coding_mean_score": 0.75,
+        "coding_tools": {"passed": 2, "total": 3, "mean_score": 0.833},
+    }
     if summarize_results(fake) != want:
         failures.append(f"summarize_results {summarize_results(fake)} != {want}")
 
@@ -3812,25 +3876,20 @@ def make_token_counter(base_url: str) -> Callable[[str], int | None]:
     return count
 
 
-def get_driver_version() -> str | None:
-    """Return the NVIDIA driver version via nvidia-smi, or None if unavailable."""
-    try:
-        res = subprocess.run(
-            ["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-        if res.returncode == 0:
-            lines = [ln.strip() for ln in res.stdout.splitlines() if ln.strip()]
-            return lines[0] if lines else None
-    except Exception:  # noqa: BLE001
-        pass
-    return None
+get_driver_version = bench_cap.get_driver_version
 
 
-def main() -> int:
-    args = build_hard_parser().parse_args()
+def parse_hard_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, set[str]]:
+    return bench_cap.parse_with_passed_dests(build_hard_parser(), argv)
+
+
+def resolve_server_metadata(args: argparse.Namespace, passed_dests: set[str], external: bool) -> dict[str, Any]:
+    """Return server-config metadata fields, setting unpassed fields to None on --base-url runs."""
+    return bench_cap.resolve_server_metadata(args, passed_dests, external)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args, passed_dests = parse_hard_args(argv)
     if args.self_test:
         return self_test()
     try:
@@ -3842,10 +3901,11 @@ def main() -> int:
     if not tasks:
         print("ERROR: no tasks selected", file=sys.stderr)
         return 2
-    if any(t["category"] == "long" for t in tasks) and sizes and max(sizes) + 1500 > args.ctx:
-        print(f"WARNING: --ctx {args.ctx} is too small for --long-tokens {max(sizes)} (needs about {max(sizes) + 1500}); those requests will fail", file=sys.stderr)
-
     external = args.base_url is not None
+    server_meta = resolve_server_metadata(args, passed_dests, external)
+    if server_meta["ctx"] is not None and any(t["category"] == "long" for t in tasks) and sizes and max(sizes) + 1500 > server_meta["ctx"]:
+        print(f"WARNING: --ctx {server_meta['ctx']} is too small for --long-tokens {max(sizes)} (needs about {max(sizes) + 1500}); those requests will fail", file=sys.stderr)
+
     gguf_path: Path | None = None
     if not external:
         if not args.server.is_file():
@@ -3872,9 +3932,12 @@ def main() -> int:
     log_path = out_path.with_suffix(".server.log")
     base_url = args.base_url.rstrip("/") if args.base_url else f"http://127.0.0.1:{args.port}"
     server_cmd: list[str] | str = bench_cap.build_server_cmd(args, gguf_path) if gguf_path is not None else f"external:{base_url}"
-    driver_version = get_driver_version()
+    driver_version = bench_cap.get_driver_version()
+    send_cache_prompt_false = not external and not bench_cap.server_supports_flag(Path(args.server), "--no-cache-prompt")
 
     def post(payload: dict[str, Any]) -> dict[str, Any]:
+        if send_cache_prompt_false:
+            payload = {**payload, "cache_prompt": False}
         return post_chat(base_url, payload, timeout_s=REQUEST_TIMEOUT_S)
 
     results: list[dict[str, Any]] = []
@@ -3886,7 +3949,7 @@ def main() -> int:
         if not external:
             assert gguf_path is not None
             proc, log_file = start_server(args, gguf_path, log_path)
-        wait_for_health(base_url, timeout_s=90.0)
+        wait_for_health(base_url, timeout_s=90.0, proc=proc)
         thai_cpt, en_cpt = measure_tokenizer_efficiency(base_url)
         run_list = expand_long(tasks, sizes, en_cpt or EN_CHARS_PER_TOKEN, make_token_counter(base_url))
         if args.grounding_prompt:
@@ -3930,12 +3993,7 @@ def main() -> int:
                     "model_name": model_label,
                     "driver_version": driver_version,
                     "server_cmd": server_cmd,
-                    "ngl": args.ngl,
-                    "ctx": args.ctx,
-                    "ctk": args.ctk,
-                    "ctv": args.ctv,
-                    "reasoning": args.reasoning,
-                    "reasoning_budget": args.reasoning_budget,
+                    **server_meta,
                     "temperature": args.temperature,
                     "seed": args.seed,
                     "max_tokens": args.max_tokens,
@@ -3960,7 +4018,7 @@ def main() -> int:
         encoding="utf-8",
     )
 
-    print(f"Model: `{model_label}` | reasoning={args.reasoning} | score={passed_total}/{len(results)} | mean_gen={mean_tok_s} tok/s | wall={task_wall:.1f}s")
+    print(f"Model: `{model_label}` | reasoning={server_meta['reasoning']} | score={passed_total}/{len(results)} | mean_gen={mean_tok_s} tok/s | wall={task_wall:.1f}s")
     print(f"Macro pass rate (mean of category pass fractions): {summary['macro_pass_rate']} | macro mean score: {summary['macro_mean_score']} | coding mean partial score: {summary['coding_mean_score']}")
     print(f"Saved: {out_path}\n")
     print("| Category | Passed | Total | Wall s |")

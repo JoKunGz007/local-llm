@@ -36,10 +36,53 @@ $Skip = @(
     'claude.exe'
 )
 
+function Test-MsixPackage {
+    if (-not ('MsixPkgCheck' -as [type])) {
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public class MsixPkgCheck {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    public static extern int GetCurrentPackageFullName(ref uint packageFullNameLength, StringBuilder packageFullName);
+}
+'@
+    }
+    [uint32]$len = 0
+    $rc = [MsixPkgCheck]::GetCurrentPackageFullName([ref]$len, $null)
+    if ($rc -eq 15700) { return $null }
+    if ($rc -eq 122 -and $len -gt 0) {
+        $sb = New-Object System.Text.StringBuilder ([int]$len)
+        if ([MsixPkgCheck]::GetCurrentPackageFullName([ref]$len, $sb) -eq 0) {
+            return $sb.ToString()
+        }
+    }
+    return "MSIX/AppContainer (code=$rc)"
+}
+
+function Invoke-NvidiaSmi {
+    param([string[]]$Arguments = @())
+    $exe = Get-Command nvidia-smi -ErrorAction Stop
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $global:LASTEXITCODE = $null
+    try {
+        $out = & $exe @Arguments 2>&1
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+    if ($null -eq $code -or $code -ne 0) {
+        $errText = ($out | Out-String).Trim()
+        throw "nvidia-smi $($Arguments -join ' ') failed (exit $code): $errText"
+    }
+    $out | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] }
+}
+
 function Get-DgpuApps {
-    $rows = & nvidia-smi --query-compute-apps=pid,process_name --format=csv,noheader 2>$null
+    $rows = Invoke-NvidiaSmi -Arguments @('--query-compute-apps=pid,process_name', '--format=csv,noheader')
     # Graphics (C+G) processes appear only in the plain table, so read that too.
-    $table = & nvidia-smi 2>$null
+    $table = Invoke-NvidiaSmi -Arguments @()
     $pids = @()
     foreach ($r in $rows) { $p = ($r -split ',')[0].Trim(); if ($p -match '^\d+$') { $pids += [int]$p } }
     foreach ($l in $table) { if ($l -match '^\|\s+\d+\s+\S+\s+\S+\s+(\d+)\s+(C|G|C\+G)\s') { $pids += [int]$Matches[1] } }
@@ -50,7 +93,7 @@ function Get-DgpuApps {
 }
 
 function Get-VramUsed {
-    (& nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader) -join ''
+    (Invoke-NvidiaSmi -Arguments @('--query-gpu=memory.used,memory.total', '--format=csv,noheader')) -join ''
 }
 
 function Set-Pref([string]$Path, [string]$Old, [int]$Value) {
@@ -60,7 +103,15 @@ function Set-Pref([string]$Path, [string]$Old, [int]$Value) {
     Set-ItemProperty -Path $Key -Name $Path -Value (($parts -join ';') + ';')
 }
 
-if (-not (Test-Path $Key)) { New-Item -Path $Key -Force | Out-Null }
+$pkg = Test-MsixPackage
+if ($pkg) {
+    $msg = "Running inside MSIX/AppContainer ($pkg): HKCU writes are virtualized and desync from '$State'. Run from a normal terminal."
+    if ($Mode -eq 'status') {
+        Write-Warning $msg
+    } else {
+        throw $msg
+    }
+}
 
 switch ($Mode) {
     'status' {
@@ -71,14 +122,21 @@ switch ($Mode) {
     }
     'on' {
         if (Test-Path $State) { throw "Already on. Run 'off' first (state: $State)." }
+        $apps = @(Get-DgpuApps)
         $saved = [ordered]@{}
-        foreach ($path in Get-DgpuApps) {
-            $old = (Get-ItemProperty -Path $Key -Name $path -ErrorAction SilentlyContinue).$path
+        foreach ($path in $apps) {
+            $old = $null
+            if (Test-Path $Key) {
+                $old = (Get-ItemProperty -Path $Key -Name $path -ErrorAction SilentlyContinue).$path
+            }
             $saved[$path] = $old
-            Set-Pref $path $old 1
         }
         New-Item -ItemType Directory -Force -Path (Split-Path $State) | Out-Null
         $saved | ConvertTo-Json | Set-Content -Path $State -Encoding utf8
+        if (-not (Test-Path $Key)) { New-Item -Path $Key -Force | Out-Null }
+        foreach ($path in $apps) {
+            Set-Pref $path $saved[$path] 1
+        }
         "Set $($saved.Count) apps to Power saving (iGPU). Restart these to free their VRAM:"
         $saved.Keys | ForEach-Object { "  $(Split-Path $_ -Leaf)" } | Sort-Object -Unique
         "dGPU VRAM used/total now: $(Get-VramUsed)"
@@ -87,13 +145,15 @@ switch ($Mode) {
         if (-not (Test-Path $State)) { 'Already off: no state file.'; return }
         $saved = Get-Content $State -Raw | ConvertFrom-Json
         $n = 0
-        foreach ($prop in $saved.PSObject.Properties) {
-            if ($null -eq $prop.Value -or $prop.Value -eq '') {
-                Remove-ItemProperty -Path $Key -Name $prop.Name -ErrorAction SilentlyContinue
-            } else {
-                Set-ItemProperty -Path $Key -Name $prop.Name -Value $prop.Value
+        if (Test-Path $Key) {
+            foreach ($prop in $saved.PSObject.Properties) {
+                if ($null -eq $prop.Value -or $prop.Value -eq '') {
+                    Remove-ItemProperty -Path $Key -Name $prop.Name -ErrorAction SilentlyContinue
+                } else {
+                    Set-ItemProperty -Path $Key -Name $prop.Name -Value $prop.Value
+                }
+                $n++
             }
-            $n++
         }
         Remove-Item $State
         "Restored the GPU preference of $n apps. They go back to the dGPU when next restarted."

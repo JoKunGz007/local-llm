@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import copy
+import functools
 import json
 import shlex
 import re
@@ -71,20 +73,71 @@ TOOLS_SPEC = [
 ]
 
 
+def _strip_think_outside_fences(text: str) -> str:
+    """Strip <think>...</think> blocks and orphan </think> tags outside fenced code blocks."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    in_fence = False
+    open_re = re.compile(r"<think>", re.IGNORECASE)
+    close_re = re.compile(r"</think>", re.IGNORECASE)
+    while i < n:
+        if in_fence:
+            end = text.find("```", i)
+            if end == -1:
+                out.append(text[i:])
+                break
+            out.append(text[i:end + 3])
+            i = end + 3
+            in_fence = False
+            continue
+        fence_pos = text.find("```", i)
+        open_m = open_re.search(text, i)
+        close_m = close_re.search(text, i)
+        candidates: list[tuple[int, str, Any]] = []
+        if fence_pos != -1:
+            candidates.append((fence_pos, "fence", None))
+        if open_m is not None:
+            candidates.append((open_m.start(), "open", open_m))
+        if close_m is not None:
+            candidates.append((close_m.start(), "close", close_m))
+        if not candidates:
+            out.append(text[i:])
+            break
+        pos, kind, match = min(candidates, key=lambda c: c[0])
+        if kind == "fence":
+            out.append(text[i:pos + 3])
+            i = pos + 3
+            in_fence = True
+        elif kind == "open":
+            out.append(text[i:pos])
+            end_m = close_re.search(text, match.end())
+            if end_m is None:
+                break
+            i = end_m.end()
+            while i < n and text[i].isspace():
+                i += 1
+        else:
+            out.clear()
+            i = match.end()
+            while i < n and text[i].isspace():
+                i += 1
+    return "".join(out)
+
+
 def extract_python_code(text: str) -> str:
-    """Extract Python code from fenced markdown blocks or return raw text."""
-    last_think = None
-    for m in re.finditer(r"</think>\s*", text, flags=re.IGNORECASE):
-        last_think = m
-    if last_think is not None:
-        text = text[last_think.end():]
-    py_matches = re.findall(r"```(?:python|py)\s*\n(.*?)```", text, flags=re.DOTALL | re.IGNORECASE)
-    if py_matches:
-        return py_matches[-1].strip()
-    matches = re.findall(r"```(?:[a-zA-Z0-9_-]*)\s*\n(.*?)```", text, flags=re.DOTALL)
-    if matches:
-        return matches[-1].strip()
-    return text.strip()
+    """Extract Python code from fenced markdown blocks (preferring closed fences) or return raw text."""
+    cleaned = _strip_think_outside_fences(text)
+    for pattern, flags in (
+        (r"```(?:python|py)\s*\n(.*?)```", re.DOTALL | re.IGNORECASE),
+        (r"```(?:[a-zA-Z0-9_-]*)\s*\n(.*?)```", re.DOTALL),
+        (r"```(?:python|py)\s*\n(.*)\Z", re.DOTALL | re.IGNORECASE),
+        (r"```(?:[a-zA-Z0-9_-]*)\s*\n(.*)\Z", re.DOTALL),
+    ):
+        matches = re.findall(pattern, cleaned, flags=flags)
+        if matches:
+            return matches[-1].strip()
+    return cleaned.strip()
 
 
 def run_python_tests(code: str, test_body: str) -> tuple[bool, str]:
@@ -753,11 +806,15 @@ def measure_tokenizer_efficiency(base_url: str) -> tuple[float | None, float | N
     return _ratio(THAI_TOKENIZER_SAMPLE), _ratio(EN_TOKENIZER_SAMPLE)
 
 
-def wait_for_health(base_url: str, timeout_s: float = 90.0) -> None:
-    """Poll llama-server /health until ready."""
+def wait_for_health(base_url: str, timeout_s: float = 90.0, proc: subprocess.Popen[str] | None = None) -> None:
+    """Poll llama-server /health until ready, failing fast if proc exits."""
     deadline = time.monotonic() + timeout_s
     last_err = ""
     while time.monotonic() < deadline:
+        if proc is not None:
+            rc = proc.poll()
+            if rc is not None:
+                raise RuntimeError(f"llama-server exited prematurely with code {rc}")
         try:
             with urllib.request.urlopen(f"{base_url}/health", timeout=2) as resp:
                 if resp.status == 200:
@@ -786,6 +843,63 @@ def post_chat(base_url: str, payload: dict[str, Any], timeout_s: float = 180.0) 
         raise RuntimeError(f"HTTP {exc.code}: {body[:300]}") from exc
 
 
+@functools.lru_cache(maxsize=8)
+def server_supports_flag(server: Path, flag: str) -> bool:
+    """Return True if `<server> --help` output mentions `flag`."""
+    try:
+        if not server.is_file():
+            return False
+        proc = subprocess.run(
+            [str(server), "--help"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+            check=False,
+        )
+        return flag in (proc.stdout or "") + (proc.stderr or "")
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def get_driver_version() -> str | None:
+    """Return the NVIDIA driver version via nvidia-smi, or None if unavailable."""
+    try:
+        res = subprocess.run(
+            ["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        if res.returncode == 0:
+            lines = [ln.strip() for ln in res.stdout.splitlines() if ln.strip()]
+            return lines[0] if lines else None
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def _strip_outer_quotes(tok: str) -> str:
+    if len(tok) >= 2 and tok[0] == tok[-1] and tok[0] in ('"', "'"):
+        return tok[1:-1]
+    return tok
+
+
+def parse_extra_args(raw: str) -> list[str]:
+    """Split --extra-args into CLI tokens, unwrapping an accidental outer quote layer."""
+    if not raw or not raw.strip():
+        return []
+    tokens = shlex.split(raw, posix=False)
+    if len(tokens) == 1:
+        tok = tokens[0]
+        if len(tok) >= 2 and tok[0] == tok[-1] and tok[0] in ('"', "'"):
+            inner = tok[1:-1]
+            if any(ch.isspace() for ch in inner) and re.search(r"(?:^|\s)-[A-Za-z0-9]", inner):
+                tokens = shlex.split(inner, posix=False)
+    return [_strip_outer_quotes(tok) for tok in tokens]
+
+
 def build_server_cmd(args: argparse.Namespace, gguf_path: Path) -> list[str]:
     """Build the llama-server command line from the shared CLI flags."""
     cmd = [
@@ -806,24 +920,30 @@ def build_server_cmd(args: argparse.Namespace, gguf_path: Path) -> list[str]:
         "127.0.0.1",
         "--port",
         str(args.port),
+        "--jinja",
         "--reasoning-format",
         "deepseek",
         "--reasoning",
         args.reasoning,
     ]
-    load_mode = args.load_mode if args.load_mode is not None else ("none" if args.ngl >= 99 else "auto")
+    load_mode = args.load_mode if args.load_mode is not None else "auto"
     if load_mode != "skip":  # "skip": forks without -lm (ik_llama.cpp)
         cmd.extend(["-lm", load_mode])
+    if server_supports_flag(Path(args.server), "--no-cache-prompt"):
+        cmd.append("--no-cache-prompt")
     if args.reasoning_budget is not None:
         cmd.extend(["--reasoning-budget", str(args.reasoning_budget)])
     if args.np is not None:
         cmd.extend(["-np", str(args.np)])
     if args.batch is not None:
-        cmd.extend(["-b", str(args.batch), "-ub", str(args.batch)])
+        cmd.extend(["-b", str(args.batch)])
+    ubatch = getattr(args, "ubatch", None)
+    if ubatch is not None:
+        cmd.extend(["-ub", str(ubatch)])
     if args.device:
         cmd.extend(["-dev", args.device])
     if args.extra_args:
-        cmd.extend(shlex.split(args.extra_args, posix=False))
+        cmd.extend(parse_extra_args(args.extra_args))
     return cmd
 
 
@@ -865,8 +985,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--server", type=Path, default=LLAMA_SERVER, help="Path to llama-server.exe.")
     parser.add_argument("--device", default=None, help="Optional -dev device filter (e.g. Vulkan0).")
     parser.add_argument("--np", type=int, default=1, help="Parallel slot count for -np (default: 1).")
-    parser.add_argument("--batch", type=int, default=512, help="Batch size for -b and -ub (default: 512).")
-    parser.add_argument("--load-mode", default=None, help="Model loading mode for -lm (default: none when --ngl >= 99, else auto; skip = omit -lm).")
+    parser.add_argument("--batch", type=int, default=2048, help="Batch size for -b (default: 2048).")
+    parser.add_argument("--ubatch", type=int, default=512, help="Physical micro-batch size for -ub (default: 512).")
+    parser.add_argument("--load-mode", default=None, help="Model loading mode for -lm (default: auto; skip = omit -lm).")
     parser.add_argument("--extra-args", default="", help="Extra flags passed through to the llama.cpp binary, as one quoted string (e.g. \"-ot per_layer_token_embd=CPU -ncmoe 30 -lzm on\").")
     parser.add_argument("--skip-tools", action="store_true", help="Skip tool-calling tasks (e.g. for AmaFloat).")
     parser.add_argument("--base-url", default=None, help="External server base URL (skips spawning).")
@@ -880,13 +1001,58 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def parse_with_passed_dests(
+    parser: argparse.ArgumentParser,
+    argv: list[str] | None = None,
+) -> tuple[argparse.Namespace, set[str]]:
+    """Parse CLI args and also return the set of dest names explicitly passed."""
+    args = parser.parse_args(argv)
+    probe = copy.deepcopy(parser)
+    probe._defaults.clear()
+    for action in probe._actions:
+        action.default = argparse.SUPPRESS
+    passed_ns, _ = probe.parse_known_args(argv)
+    return args, set(vars(passed_ns).keys())
+
+
+def resolve_server_metadata(
+    args: argparse.Namespace,
+    passed_dests: set[str],
+    external: bool,
+    extra_fields: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Return server-config metadata fields, setting unpassed fields to None on --base-url runs."""
+    values: dict[str, Any] = {
+        "ngl": args.ngl,
+        "ctx": args.ctx,
+        "ctk": args.ctk,
+        "ctv": args.ctv,
+        "reasoning": args.reasoning,
+        "reasoning_budget": args.reasoning_budget,
+        "batch": args.batch,
+        "ubatch": args.ubatch,
+        "load_mode": args.load_mode if args.load_mode is not None else "auto",
+    }
+    if extra_fields:
+        values.update(extra_fields)
+    if external:
+        return {k: (v if k in passed_dests else None) for k, v in values.items()}
+    return values
+
+
 def parse_args() -> argparse.Namespace:
     return build_parser().parse_args()
 
 
 def main() -> int:
-    args = parse_args()
+    args, passed_dests = parse_with_passed_dests(build_parser())
     external = args.base_url is not None
+    server_meta = resolve_server_metadata(
+        args,
+        passed_dests,
+        external,
+        extra_fields={"np": args.np, "extra_args": args.extra_args},
+    )
     gguf_path: Path | None = None
     if not external:
         if not args.server.is_file():
@@ -912,6 +1078,11 @@ def main() -> int:
     log_path = out_path.with_suffix(".server.log")
 
     base_url = args.base_url.rstrip("/") if args.base_url else f"http://127.0.0.1:{args.port}"
+    server_cmd: list[str] | str = build_server_cmd(args, gguf_path) if gguf_path is not None else f"external:{base_url}"
+    driver_version = get_driver_version()
+    send_cache_prompt_false = not external and not server_supports_flag(Path(args.server), "--no-cache-prompt")
+    temperature = 0
+    seed = 42
     max_tokens = 1024 if args.reasoning == "off" else 2048
 
     results: list[dict[str, Any]] = []
@@ -925,7 +1096,7 @@ def main() -> int:
         if not external:
             assert gguf_path is not None
             proc, log_file = start_server(args, gguf_path, log_path)
-        wait_for_health(base_url, timeout_s=90.0)
+        wait_for_health(base_url, timeout_s=90.0, proc=proc)
         thai_cpt, en_cpt = measure_tokenizer_efficiency(base_url)
         for task in TASKS:
             if args.skip_tools and "tools" in task:
@@ -934,10 +1105,12 @@ def main() -> int:
             payload: dict[str, Any] = {
                 "model": model_stem,
                 "messages": messages,
-                "temperature": 0,
-                "seed": 42,
+                "temperature": temperature,
+                "seed": seed,
                 "max_tokens": max_tokens,
             }
+            if send_cache_prompt_false:
+                payload["cache_prompt"] = False
             if "tools" in task:
                 payload["tools"] = task["tools"]
 
@@ -957,13 +1130,14 @@ def main() -> int:
                         parsed_args = {}
                     if first_fn.get("name") == "get_weather" and "chiang" in str(parsed_args.get("city", "")).lower():
                         call_id = calls[0].get("id") or "call_weather_1"
-                        messages.append(
-                            {
-                                "role": "assistant",
-                                "content": msg.get("content") or "",
-                                "tool_calls": calls,
-                            }
-                        )
+                        assistant_msg: dict[str, Any] = {
+                            "role": "assistant",
+                            "content": msg.get("content") or "",
+                            "tool_calls": calls,
+                        }
+                        if msg.get("reasoning_content"):
+                            assistant_msg["reasoning_content"] = msg["reasoning_content"]
+                        messages.append(assistant_msg)
                         messages.append(
                             {
                                 "role": "tool",
@@ -990,14 +1164,24 @@ def main() -> int:
                 comp_tokens = usage.get("completion_tokens")
                 if gen_tok_s is None and isinstance(comp_tokens, (int, float)) and comp_tokens > 0 and raw_wall_s > 0:
                     gen_tok_s = round(comp_tokens / raw_wall_s, 2)
+                finish_reason = choice.get("finish_reason")
+                truncated = finish_reason == "length"
                 passed, detail = task["scorer"](msg)
+                if truncated:
+                    passed = False
+                    score = 0.0
+                    detail = f"TRUNCATED (finish_reason=length); {detail}"
+                else:
+                    score = 1.0 if passed else 0.0
                 results.append(
                     {
                         "id": task["id"],
                         "category": task["category"],
                         "passed": passed,
+                        "score": score,
                         "detail": detail,
-                        "finish_reason": choice.get("finish_reason"),
+                        "finish_reason": finish_reason,
+                        "truncated": truncated,
                         "wall_s": wall_s,
                         "prompt_tok_s": timings.get("prompt_per_second"),
                         "gen_tok_s": gen_tok_s,
@@ -1016,8 +1200,10 @@ def main() -> int:
                         "id": task["id"],
                         "category": task["category"],
                         "passed": False,
+                        "score": 0.0,
                         "detail": f"request error: {exc}",
                         "finish_reason": "error",
+                        "truncated": False,
                         "wall_s": wall_s,
                         "prompt_tok_s": None,
                         "gen_tok_s": None,
@@ -1057,12 +1243,11 @@ def main() -> int:
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "model_path": str(gguf_path) if gguf_path else base_url,
             "model_name": model_label,
-            "ngl": args.ngl,
-            "ctx": args.ctx,
-            "ctk": args.ctk,
-            "ctv": args.ctv,
-            "reasoning": args.reasoning,
-            "reasoning_budget": args.reasoning_budget,
+            "driver_version": driver_version,
+            "server_cmd": server_cmd,
+            **server_meta,
+            "temperature": temperature,
+            "seed": seed,
             "skip_tools": args.skip_tools,
             "thai_chars_per_token": thai_cpt,
             "en_chars_per_token": en_cpt,
@@ -1077,7 +1262,7 @@ def main() -> int:
     out_path.write_text(json.dumps(summary_payload, indent=2, ensure_ascii=False), encoding="utf-8")
 
     print(
-        f"Model: `{model_label}` | reasoning={args.reasoning} | score={passed_total}/{len(results)} | "
+        f"Model: `{model_label}` | reasoning={server_meta['reasoning']} | score={passed_total}/{len(results)} | "
         f"avg_gen={avg_gen_tok_s} tok/s | wall={total_wall_s:.1f}s | "
         f"chars/tok: th={thai_cpt}, en={en_cpt}"
     )
