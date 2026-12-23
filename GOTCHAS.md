@@ -213,3 +213,15 @@ baseline (44.2 tok/s) was measured that way. The main-display switch plus restar
 ## PaddleOCR 3.7 word-box NumPy scalars & array truthiness (2026-12-23)
 - **Symptom:** `isinstance(poly[0], (int, float))` is `False` on `np.int32`/`np.float32` 1D boxes from `text_word_boxes` (`TypeError: 'numpy.int32' object is not subscriptable`), and `res.get("text_word_region") or res.get("text_word_boxes")` raises `ValueError: The truth value of an array with more than one element is ambiguous`.
 - **Avoid:** Check `isinstance(poly[0], numbers.Real)` in `ocr_run.box()` and use explicit `is None` checks on `text_word_region` / `text_word_boxes` (implemented & tested under `.venv/paddle-gpu` in `experiments/thai-ocr/test_thai_ocr_scripts.py`).
+
+## PolyStrata `v0.2.20-poly.16` on Qwen4 `UD-IQ2_XXS` (2026-12-23)
+- **Symptom:** `/tokenize` returns HTTP 404 (so `bench_hard.py --only long` falls back to `5.942 chars/tok` and inflates 28K prompts past `32768`); `--kv q4_0` regresses `-1.50` tasks vs `--kv nvfp4` (`15.75` vs `17.25/23`); `--ple-direct` reads `~4.4 GB` per 16K prefill from NVMe; `peakShared` reports `984 MiB` even under DXGI budget (`6,949 MiB` VRAM).
+- **Cause:** `984 MiB` is pinned host staging (not WDDM overflow); `--kv nvfp4` (E2M1 + per-16 FP8 scales) preserves attention range better than linear `q4_0`; PolyStrata enforces a `3,072 MiB` host RAM floor that trims `--ram-experts-mib 4608` dynamically; `--vram-physical --vram-reserve-mib 384` ignores the `7,250 MiB` DXGI cap and is only safe while the RTX 3070 drives no display (USB-C → DP).
+- **Avoid:** Use `--kv nvfp4 --vram-physical --vram-pool --vram-reserve-mib 384 --ram-experts-mib 4608 --ple-direct` only on DP (drop `--vram-physical` on HDMI); add `.venv/polystrata/Lib/site-packages/nvidia/cu13/bin/x86_64` to `lib_dirs` for `cublas64_13.dll`; use Basalt-Ampere for long prompts that need `/tokenize` or low 16K NVMe prefill wear.
+- **Verify:** `out/speed_poly_*.json` (`peakShared = 984.2 MiB` constant across `phys384`/`phys512`/`dxgi`), `out/poly_phys384_{nvfp4,q4_0}_t*.json`.
+
+## Basalt-Ampere `v0.10.0-ampere.1` on Qwen4 `UD-IQ2_XXS` (2026-12-23)
+- **Symptom:** `convert.py --gguf` fails on `Q8_0` `hc_*`/`ssm_*` tensors and missing `--mmproj`; converted `.basalt` pack (`22.45 GiB`) has no MTP drafter; `--kv nvfp4` lags `--kv k8v4` on greedy coding (`4/9` vs `6/9`); `/health` returns `"images": false` while ready; `peakShared` reports `~2.9–3.0 GiB`.
+- **Cause:** `convert.py` requires `--no-vision --compat-bf16` and drops GGUF `blk.40` (drafters require `--sections-from` / `--drafter`); `bin/basalt.exe` requires CUDA 13.0 `cublas64_13.dll` on `PATH`; `~3.0 GiB` shared GPU memory is Basalt's page-locked resident RAM expert tier (`~2.4 GiB`) + staging, not WDDM overflow.
+- **Avoid:** Convert with `--no-vision --compat-bf16`; serve with `--kv k8v4 --ple-io direct --resident-budget-gib 4 --spec 0 --reasoning-effort none --prompt-cache 0`; parse `/health` JSON (`status == "ok"`) rather than substring-checking `"false"`.
+- **Verify:** `out/speed_basalt_{nvfp4,k8v4}_res4.json`, `out/basalt_k8v4_t*.json`, `out/basalt_k8v4_long_t0_s42.json`.
