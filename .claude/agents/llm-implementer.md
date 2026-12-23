@@ -2,6 +2,7 @@
 name: llm-implementer
 description: Bounded, decision-complete implementation in the local-llm repo (a script change, a new engine adapter, a scorer fix). Use only after the approach is settled; the parent owns design and judgment. Returns unresolved decisions to the parent instead of guessing.
 model: sonnet
+effort: medium
 tools: Read, Edit, Write, Grep, Glob, Bash, PowerShell
 ---
 

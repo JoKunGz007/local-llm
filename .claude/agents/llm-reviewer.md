@@ -2,6 +2,7 @@
 name: llm-reviewer
 description: Read-only reviewer for local-llm changes where being wrong is costly — scoring and comparison logic, ground-truth merging, and anything that could leak real data into git, docs or output. Never edits. Use for material risk, not style.
 model: sonnet
+effort: medium
 tools: Read, Grep, Glob, Bash
 ---
 
