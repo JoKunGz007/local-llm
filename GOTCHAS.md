@@ -225,3 +225,21 @@ baseline (44.2 tok/s) was measured that way. The main-display switch plus restar
 - **Cause:** `convert.py` requires `--no-vision --compat-bf16` and drops GGUF `blk.40` (drafters require `--sections-from` / `--drafter`); `bin/basalt.exe` requires CUDA 13.0 `cublas64_13.dll` on `PATH`; `~3.0 GiB` shared GPU memory is Basalt's page-locked resident RAM expert tier (`~2.4 GiB`) + staging, not WDDM overflow.
 - **Avoid:** Convert with `--no-vision --compat-bf16`; serve with `--kv k8v4 --ple-io direct --resident-budget-gib 4 --spec 0 --reasoning-effort none --prompt-cache 0`; parse `/health` JSON (`status == "ok"`) rather than substring-checking `"false"`.
 - **Verify:** `out/speed_basalt_{nvfp4,k8v4}_res4.json`, `out/basalt_k8v4_t*.json`, `out/basalt_k8v4_long_t0_s42.json`.
+
+## Basalt-Ampere DFlash-2 (`--spec 8`) needs `--ram-reserve-mib 1024` and drops quality at `t=0.25` (2026-12-24)
+- **Symptom:** With default `--ram-reserve-mib 2048`, splicing DFlash-2 into `qwen4.basalt` placed only `0.3 GiB` experts in RAM (`5,133` on SSD, `215.6 MB/100tok` 16K decode reads); even with `--ram-reserve-mib 1024`, 8-seed `bench_hard` averaged `16.50 ± 1.51 / 23` (`t=0.25` 7-seed mean `16.29/23`) vs `--spec 0` `18.00 ± 1.41 / 23`, despite greedy `t=0` scoring `18/23` short and `8/8` long (`116.2 tok/s`).
+- **Cause:** DFlash-2 takes `~0.4 GiB` VRAM (`cuda0=6.0` vs `6.4 GiB`) plus host arena, pushing the default `2048 MiB` RAM floor over budget; at `t > 0`, `Basalt-Ampere`'s `solo.cpp` switches from exact greedy argmax to DFlash-2 rejection sampling (`df2_draw_temp=0.4`, top-`k` `q_p`).
+- **Avoid:** Pass `--ram-reserve-mib 1024` whenever using `--spec 8`, and limit `--spec 8` to greedy (`t=0`) or long-context speed runs; keep `--spec 0` for sampled short tasks and lowest NVMe wear (`9.3` vs `83.1 MB/100tok`).
+- **Verify:** `out/speed_basalt_q4_dflash2_k8v4_s8{_r1024,}.json`, `out/basalt_q4_dflash2_k8v4{_extra,}_t*.json`.
+
+## `Muse Glimmer 1.5` RAM floor, `-ngl 99` vs `-fitt 512`, and ignored `--reasoning off` (2026-12-24)
+- **Symptom:** On `Basalt-Ampere`, `Muse Glimmer 1.5` refuses to load `IQ3_XXS` (`11.29 GB`) or `IQ2_XXS --spec 16` even with `--ram-reserve-mib 512`; on `llama.cpp b13636`, `bench_vision.py` disables `-fitt 512` and Glimmer still emits thinking blocks despite `--reasoning off`.
+- **Cause:** `bin/basalt-ampere-src/src/models/museglimmer/model.cpp:380-382` hardcodes `mapped_budget = available - 4 GiB` (ignoring `--ram-reserve-mib`) and defaults `--vram-reserve-mib` to `1024 MiB`; `bench_vision.py` passes `-ngl 99` by default, which overrides `-fitt 512`.
+- **Avoid:** For partial-offload `b13636` vision runs, launch `llama-server` with `-fitt 512` (no `-ngl 99`) and point `bench_vision.py --base-url` at it. On 8 GB VRAM / 15.2 GB RAM, Glimmer 30B dense is too slow (`8.7 tok/s` text, `~3.85 tok/s` vision, D-026).
+- **Verify:** `out/speed_basalt_glimmer_*.json`, `out/speed_b13636_glimmer_*.json`.
+
+## `llama.cpp b13636 --moe-cache-fit` causes severe NVMe thrash on 15.2 GB RAM (2026-12-24)
+- **Symptom:** Qwen4 `UD-IQ2_XXS` with `-cmoe -ot per_layer_token_embd=CPU --moe-cache-cpu-share 0 -fitt 512` ran slower than `b13099 -ncmoe 24` (`30.5/26.9 tok/s` MTP on, `38.7/39.7 tok/s` MTP off; `588–633 tok/s` `pp@16K`) while reading `51–58 GB` per 16K prefill and `1,006–2,106 MB/100tok` on decode.
+- **Cause:** Moving every routed expert layer out of dedicated GPU offload (`-cmoe`) into a `3.3–3.9 GiB` dynamic cache on 15.2 GB RAM forces cold expert slabs to stream from the mmapped GGUF on NVMe on every prefill and decode miss.
+- **Avoid:** Do not use `--moe-cache-fit` on 15.2 GB RAM; use `PolyStrata` or `Basalt-Ampere` (D-025, D-026) or `b13099` static `-ncmoe 24/28`.
+- **Verify:** `out/speed_b13636_q4_moefit_{mtp,nomtp}.json`.
