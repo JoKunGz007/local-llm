@@ -1,6 +1,6 @@
 # Lossless BF16 / KV-Cache Format Evaluation
 
-Status: current, checked 2026-12-15 (lossless formats paused since 2026-12-10; § 2's later entries log the E4B and Qwen4 runs)
+Status: Historical (lossless formats paused 2026-12-10; E4B/Qwen4 baselines superseded by hard-eval.md and D-025), checked 2026-12-23
 
 Follow-up inside [llm-capability](PLAN.md) testing whether lossless BF16 weight compression (`q12h`/`Q11B` and `AmaFloat`) or lossless KV-cache compression (`Q12KV`, `--kvz`) improves VRAM fit or speed on the 8 GB RTX 3070 Laptop GPU (`sm_86`, driver `546.92`).
 
@@ -91,5 +91,5 @@ Follow-up inside [llm-capability](PLAN.md) testing whether lossless BF16 weight 
   - `Swift-Qwen4-35B-A3B-IQ2_XXS` (`models/gguf/Swift-Qwen4-35B-A3B-IQ2_XXS/`; part 2 is a hardlink to the identical Unsloth n-gram shard).
   - `sagittarius-a` DFlash2 drafter `models/gguf/drafters/Qwen4-35B-A3B-DFlash2-MXFP4.gguf` (`211 MiB`).
   - Strata `0.2.30` installer + `strata-q4-lite-0.1.79` CUDA 12 engine (`bin/strata/`, not installed).
-- **Downloaded (queued in `fetchbox` 2026-12-13; on disk 2026-12-15):** `#16` Strata `Qwen4-35B-A3B-Compact.strata` (11.49 GB) and `#17` `Qwen4-35B-A3B-PLE-Q4.gguf` (11.52 GB; a different file from Unsloth's table shard, so no hardlink) into `models/strata/`, from `strata-engine/Qwen4-35B-A3B-Strata`; `#18` Unsloth `mmproj-F16.gguf` (899 MB, vision for Qwen4) into `models/gguf/Qwen4-35B-A3B-UD-IQ2_XXS/` (used for the Qwen4 vision runs, [hard-eval.md](hard-eval.md)). The Strata test waits for the driver update ([PLAN.md](PLAN.md) § Later).
+- **Downloaded (queued in `fetchbox` 2026-12-13; on disk 2026-12-15):** `#16` Strata `Qwen4-35B-A3B-Compact.strata` (11.49 GB) and `#17` `Qwen4-35B-A3B-PLE-Q4.gguf` (11.52 GB; a different file from Unsloth's table shard, so no hardlink) into `models/strata/`, from `strata-engine/Qwen4-35B-A3B-Strata` (both tested and deleted after D-019/D-020); `#18` Unsloth `mmproj-F16.gguf` (899 MB, vision for Qwen4) into `models/gguf/Qwen4-35B-A3B-UD-IQ2_XXS/` (used for the Qwen4 vision runs, [hard-eval.md](hard-eval.md)).
 - Test queue and engine options: [community-leads.md](community-leads.md).

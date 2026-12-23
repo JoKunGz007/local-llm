@@ -1,5 +1,7 @@
 # Request to paste into a personal-finance-app session
 
+Status: Historical (harness built 2026-10-05 as `D:\Projects\personal-finance-app\.runtime\local-ocr-compare.harness.ts`), checked 2026-12-23
+
 Paste the text below into a Claude session opened in `D:\Projects\personal-finance-app`.
 It asks for one gitignored harness there; nothing is added to the app itself.
 

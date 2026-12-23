@@ -1,5 +1,7 @@
 # Audit Remediation & Next-Session Plan (2026-12-16)
 
+Status: Historical (harness fixes landed in `d28e857`, doc caveats & REAP50 cleanup completed, 224E evaluated in D-024, engines adopted in D-025), checked 2026-12-23
+
 Context: An adversarial 3-subagent audit on 2026-12-16 verified that REAP50's capability collapse is real (`--ple` loaded cleanly, chat templates/vocabs byte-for-byte identical), but uncovered several harness/measurement bugs and confounded comparisons in D-015, D-017, D-018, D-020, and D-023. This session added the `DECISIONS.md` gate in [CLAUDE.md](../../CLAUDE.md) and built [compare.py](compare.py). Execute the items below next session in order.
 
 ---

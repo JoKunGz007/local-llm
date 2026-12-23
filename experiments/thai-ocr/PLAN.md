@@ -1,52 +1,17 @@
-> Test images: `data/receipts_sample/` (gitignored; copied from personal-finance-app 2026-09-30). Engine output goes in `out/`, which is also gitignored.
+> Test images: `data/receipts_sample/` (gitignored; copied from `D:\Projects\personal-finance-app` 2026-09-30). Engine output goes in `out/` (gitignored). Never add files to the finance repo.
 
-# Handoff: local OCR experiment (a side project, separate repo)
-
-Written 2026-09-30 from the `personal-finance-app` session. This starts a **new repo**. It must not add
-files to `D:\Projects\personal-finance-app`.
+# Local OCR experiment
 
 ## The question
-Can a model running on the owner's laptop read his Thai banking and shopping screenshots as well as
-Google Cloud Vision does in the finance app today? Answer it with measurements, not impressions.
-
-It is an experiment. The finance app keeps Vision (decided 2026-09-30): the first 1,000 units a month
-are free, and Vision works from the phone when the laptop is off. A local engine would be adopted
-only if it clearly wins, and it would then **replace** Vision, not run beside it. The app refuses a
-second engine by design, because every grammar change would need measuring twice (`lib/vision-ocr.ts`,
-"No fallback, deliberately").
-
-An LLM for classifying or extracting whole records was **dropped**. The owner only uploads kinds of
-file the app already parses, so this is OCR only.
+Can a local model on this laptop read Thai banking and shopping screenshots as well as Google Cloud Vision in the finance app? Measure, don't guess. Finance app keeps Vision (2026-09-30: 1,000 free units/mo, works from phone); a local engine is adopted only if it clearly wins and **replaces** Vision (`lib/vision-ocr.ts`, "No fallback, deliberately"). Whole-record LLM extraction was **dropped**: OCR only.
 
 ## Hardware (read 2026-09-30)
-- Lenovo 82RD, AMD Ryzen 7 6800H (8 cores, 16 threads), **15.2 GB RAM**, Windows 11 Home.
-- **NVIDIA RTX 3070 Laptop, 8 GB VRAM**, driver 546.92. There is also the integrated Radeon, which isn't useful here.
-- Free disk: D: 233 GB, C: 82 GB.
+Lenovo 82RD, AMD Ryzen 7 6800H (8 cores, 16 threads), **15.2 GB RAM**, Windows 11 Home; **NVIDIA RTX 3070 Laptop, 8 GB VRAM** (driver 546.92; 621.47 since 2026-12-15; Radeon unused); D: 233 GB, C: 82 GB. 8 GB VRAM fits a 3B VLM at full precision or ~7B at 4-bit.
 
-8 GB of VRAM fits a 3B vision-language model at full precision and a 7B one quantized (about 4-bit). Anything larger won't fit.
+## Contract, baselines & candidates
+Finance parsers (`lib/slip-ocr.ts`) consume `OcrWord[]`: `{ text: string; left: number; top: number; right: number; bottom: number }` (axis-aligned pixel boxes; parsers rebuild lines by vertical overlap for Thai tone marks and ignore engine line grouping). Vision uses `DOCUMENT_TEXT_DETECTION` with language hints `["th", "en"]`. Word-box engines (PaddleOCR, EasyOCR) plug straight in; text/markdown VLMs (Typhoon OCR, SCB 10X Qwen2.5-VL 3B/7B, Qwen3-VL via Ollama or llama.cpp) need boxes or parser rewrites (count that cost).
 
-## The contract a candidate must meet
-The finance app's parsers consume only this shape (`lib/slip-ocr.ts`):
-
-```ts
-type OcrWord = { text: string; left: number; top: number; right: number; bottom: number };
-```
-
-These are words with axis-aligned pixel boxes. The parsers rebuild lines from the vertical overlap
-of the boxes, because a Thai tone mark makes a taller box. They ignore the engine's own
-line or paragraph grouping.
-
-- **Engines that return word boxes** (PaddleOCR, EasyOCR and the like) can plug straight in.
-- **Vision-language models that return text or markdown** (Typhoon OCR, Qwen2.5-VL / Qwen3-VL) have
-  no boxes. To use one, either get boxes some other way or rewrite the parsers. That cost has to be
-  counted before one of them can "win".
-
-Vision is called as `DOCUMENT_TEXT_DETECTION` with language hints `["th", "en"]`. Without the hint,
-Thai tone marks land on the wrong base character, and a local engine needs the same care.
-
-## Baselines to beat (from the finance app's DECISIONS)
-Measure each subject separately. The finance app records as a gotcha that an OCR result on one
-subject doesn't govern another; this rule has been broken four times.
+Measure each subject separately (results on one don't govern another). Baselines from finance `DECISIONS.md` / `docs/decisions/`:
 
 | Subject | Vision's result | Local tesseract (rejected) | Source |
 |---|---|---|---|
@@ -55,41 +20,8 @@ subject doesn't govern another; this rule has been broken four times.
 | 7-Eleven receipt screenshots (stitched) | 21 / 21 read complete | not measured | D-210 |
 | LINE MAN order screenshots | 14 samples, all read | not measured | D-223 |
 
-The DECISIONS entries are in the finance repo: the index is at the top of `DECISIONS.md`, and older entries are
-under `docs/decisions/`.
-
-## Candidates, cheapest first
-Check current versions before starting. This list is from the model's training knowledge, not a fresh search.
-
-1. **PaddleOCR** (has a Thai recognition model; gives boxes).
-2. **EasyOCR** (supports Thai; gives boxes).
-3. **Typhoon OCR** (SCB 10X, built for Thai and English documents, based on Qwen2.5-VL, 3B and 7B; text output).
-4. A general VLM such as **Qwen2.5-VL-7B / Qwen3-VL** through Ollama or llama.cpp (text output).
-
-## What to measure per engine, per subject
-- **Accuracy at field level** against hand-checked ground truth: amount, date, time, reference and
-  account digits. Characters right is not the measure; a field the grammar can parse is.
-- Seconds per image on the RTX 3070, and peak VRAM use.
-- For text-only engines: how much parser work it would take to use them.
-
-The cleanest comparison runs the finance app's own parsers over each engine's `OcrWord[]` JSON.
-Have this repo write one JSON file per image, and ask in the finance repo for a script that feeds
-those files through the real parsers. Don't copy the parsers here, because a copy measures itself
-(D-113).
-
-## Data and privacy (binding)
-- The test images are the owner's **real** screenshots. They stay local and gitignored. Nothing
-  real (image, OCR text, amount, account digit or reference) goes into a commit, a fixture, a doc
-  or a screenshot. The finance repo's rules are in `docs/FIXTURE_POLICY.md` and `AGENTS.md` § Finance invariants.
-- The finance repo keeps Vision's cached words for the 14 LINE MAN samples in its gitignored
-  `.runtime/lineman-vision/`. Use them only as Vision's baseline output, and only with the owner's
-  go-ahead in that session.
-- Commits and pushes need the owner's explicit yes, as in the finance repo.
-
-## Done means
-One table per subject (engine × accuracy × seconds × VRAM) and a single-sentence verdict: adopt X for subject
-Y, or keep Vision. If the verdict is to adopt, the change is made in the finance repo as a new
-DECISIONS entry, with its own measurement taken there.
+**Measure & done means:** per-subject field accuracy (amount, date, time, reference, account digits) via the finance app's real parsers (don't copy parsers here, D-113), seconds/image and peak VRAM on RTX 3070, plus parser-work cost for text-only VLMs → one table per subject + adopt/keep-Vision verdict.
+**Privacy (binding):** `data/` screenshots are real and gitignored — never put real text, images, amounts, account digits or references in commits, fixtures, docs or screenshots (`docs/FIXTURE_POLICY.md`, `AGENTS.md` § Finance invariants). Finance repo's cached Vision words for the 14 LINE MAN samples live in gitignored `.runtime/lineman-vision/` (baseline only, owner OK). Commits/pushes need owner's explicit yes.
 
 ## Progress
 
@@ -173,14 +105,11 @@ results are identical on CPU and GPU.
 | cards | 0.46 s / 0.55 s | 1.36 s / 2.13 s |
 | peak VRAM | 1,827 MB | 2,960 MB |
 
-**Remaining, in order** (LINE MAN weighs most, D-007)
-1. ~~Why PaddleOCR misses slip fields~~ done 2026-10-04 (above).
-2. ~~Real per-subject tables from the finance parsers~~ done 2026-10-05 (above). Re-run command is in the finance
-   repo's `.runtime/local-ocr-compare.RESULT.md`.
-3. ~~GPU builds, then seconds and peak VRAM~~ done 2026-10-05 (above).
-4. Typhoon OCR / Qwen-VL candidates, counting the parser work their text-only output needs.
-5. ~~Paddle's LINE MAN gap~~ explained and closed on this key 2026-10-05, see "Paddle tuning" below. Next: confirm on
-   LINE MAN screenshots the key has never seen (the setting was picked from 5 trials on these same 7 orders).
+**Remaining (LINE MAN weighs most, D-007):** (1) Confirm Paddle's `text_det_unclip_ratio 2.5` LINE MAN setting on held-out screenshots (re-run command in finance `.runtime/local-ocr-compare.RESULT.md`); (2) Evaluate Typhoon OCR / Qwen-VL counting parser-work cost.
+
+**Word-box splitting check, 2026-12-23 (`ocr_run.py` GPU, finance parsers):**
+- `return_word_box=True` (`paddle-gpu-wordbox`): **regressed badly** — PaddleOCR 3.x shatters Thai/digit runs into 1–3 char sub-boxes (`len=1`: `382 → 1,681`, `len=2`: `41 → 933`), dropping LINE MAN `48→0/56` (`MALFORMED_LINE`×7), 7-Eleven `15→0/117` (`NOT_A_RECEIPT`×21), cards `96→58/112` (21 wrong), slips `53/59` (2 wrong).
+- `return_word_box=False` + proportional whitespace splitting (`paddle-gpu-ws-only`, now `ocr_run.py` default): **eliminated all 3 `VALUE_NOT_MONEY` slip refusals**, lifting **slips `53/59 → 56/59` (`20/23` complete, 0 wrong)** with zero regressions on LINE MAN (`48/56`, 6/7), cards (`96/112`, 18/28), or 7-Eleven (`15/117`, 2/13; 0.36–0.60 s/image, `1,827 MB` VRAM).
 
 **Paddle tuning, 2026-10-05.** The one refused LINE MAN order is a join refusal (`NO_OVERLAP` inside the plan): the
 app joins an order's two screenshots only if a line just above `Menu` reads the same on both, and Paddle dropped

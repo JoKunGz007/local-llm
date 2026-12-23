@@ -268,7 +268,10 @@ def main(argv: list[str] | None = None) -> None:
         from paddleocr import PaddleOCR
 
         paddle_opts = json.loads(os.environ.get("PADDLE_OPTS", "{}"))
-        paddle_opts.setdefault("return_word_box", word_split)
+        # Keep return_word_box=False by default: on Thai PP-OCRv5, return_word_box=True shatters
+        # tokens into 1-3 char sub-boxes (tanking finance parsers to 0/56 lineman, 0/117 seven),
+        # whereas proportional whitespace splitting alone lifts slips 53/59 -> 56/59 with 0 regressions.
+        paddle_opts.setdefault("return_word_box", False)
         # enable_mkldnn=False: paddlepaddle 3.3.1's oneDNN path fails on PP-OCRv5 under PIR (GOTCHAS.md)
         ocr = PaddleOCR(
             lang="th",

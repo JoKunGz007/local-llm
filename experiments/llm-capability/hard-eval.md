@@ -1,6 +1,6 @@
 # Hard eval (`bench_hard.py`) — spec and results
 
-Status: current, checked 2026-12-15 (v2.1 is the baseline; the v2 and v1 sections are history)
+Status: current, checked 2026-12-23 (v2.1 is the active suite; later 4-run D-021 protocol and D-025 PolyStrata/Basalt-Ampere engine scores are logged in `DECISIONS.md` and `PLAN.md`; v2 and v1 sections below are history)
 
 Why: the 18-task `bench_cap.py` suite is at its ceiling (16–18/18 for most models), so it can't tell
 Gemma 4 12B IQ4_XS apart from Qwen4-35B-A3B IQ2_XXS. This suite is harder, scored in code (no LLM

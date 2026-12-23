@@ -7,9 +7,12 @@ What can models running on this laptop actually do, measured rather than guessed
   run at temperature 0. Gemma 4 12B passed 18/18 at about 40 tokens/s; Qwen 3.5 9B passed 16/18 and handles
   64K context; Qwen 3.5 4B passed 14/18 but runs at 70-98 tokens/s. A long-context recall test (a fact hidden
   at 10%, 50% and 90% depth) passed 9/9 on each.
-- **A bigger model streamed from disk:** Qwen4-35B-A3B at 2-bit (IQ2_XXS, experts partly in RAM) runs at about
-  38 tokens/s on short prompts and tops a harder 31-task test (26/31 against Gemma 4 12B's 25/31). Reading total
-  and date from 57 real receipts, Gemma 4 12B and Nemotron E4B got 48 right, Qwen4 42.
+- **A bigger model streamed from disk:** Qwen4-35B-A3B at 2-bit (IQ2_XXS, experts partly in RAM) tops a harder
+  31-task test (26/31 against Gemma 4 12B's 25/31). On `llama.cpp` it ran at ~38 tokens/s on short prompts;
+  since D-025 (2026-12-23), `PolyStrata` (`--kv nvfp4`, MTP-8) reaches **138 tok/s** on short tasks (`17.25/23`,
+  greedy `19/23`) and `Basalt-Ampere` (`--kv k8v4`) reaches **18.0/23** short and **8/8** long `16K/28K` at
+  **72.9 tok/s** (`2,249–2,455 tok/s` prefill). Reading total and date from 57 real receipts, Gemma 4 12B and
+  Nemotron E4B got 48 right, Qwen4 42.
 - **Thai OCR:** local engines could not replace Google Cloud Vision on my own banking and delivery-app
   screenshots (PaddleOCR 48 of 56 fields against Vision's 56 of 56), so my finance app keeps Vision.
 
@@ -32,7 +35,7 @@ what the numbers mean. Details and raw figures are in each experiment's `PLAN.md
 |---|---|---|
 | [thai-ocr](experiments/thai-ocr/PLAN.md) | Can a local engine match Google Vision on Thai banking and shopping screenshots? | Real measure done 2026-10-05: keep Vision. Paddle 48/56 LINE MAN digit fields vs Vision 56/56, ~0.3 s/image on GPU; fails 7-Eleven. Next round (recognizer fine-tune, 57-image ledger key) planned 2026-12-14 |
 | [categorise](experiments/categorise/PLAN.md) | Can rules plus a local model categorise the owner's bank transactions (finance-app task 25)? | paused (2026-12-09): waits for finance-app work |
-| [llm-capability](experiments/llm-capability/PLAN.md) | How capable is this laptop for running local LLMs (speed/VRAM ceiling, then coding/tools/reasoning/Thai)? | done (2026-12-10); follow-up runs logged in [lossless-formats.md](experiments/llm-capability/lossless-formats.md): **`Qwen4-35B-A3B` IQ2_XXS runs** (MoE + NVMe-streamed n-gram table, `40.8 tok/s` at depth 0, 2026-12-13; Reddit leads and test queue in [community-leads.md](experiments/llm-capability/community-leads.md)); Bolt E4B **17/18** at `68.6 tok/s`; `gemma-4-12b-it-IQ4_XS` (**18/18** v2 w/ `budget=512` at `40.1 tok/s`, `17/18` `off` at `43.9 tok/s`, `9/9` NIAH `32K` w/ `-np 1`); `Qwen3.5-9B-UD-Q4_K_XL` (**16/18** v2, `9/9` NIAH `64K` w/ `-np 1`, `43–57 tok/s`); `Qwen3.5-4B` (**14/18** v2, `9/9` NIAH `32K`, `69–98 tok/s`). Hard eval v2.1 (2026-12-14, [hard-eval.md](experiments/llm-capability/hard-eval.md)): **Qwen4 26/31** > Gemma 12B 25/31 > Nemotron E4B ≈ Qwen3.5-9B. Daily driver: `Qwen4-35B-A3B` for top quality (needs most RAM) / `Gemma 4 12B IQ4_XS` (`-np 1` `32K`) / `Qwen3.5-9B` (`-np 1` `64K` fastest pp) |
+| [llm-capability](experiments/llm-capability/PLAN.md) | How capable is this laptop for running local LLMs (speed/VRAM ceiling, then coding/tools/reasoning/Thai)? | Active follow-up (D-025, 2026-12-23): **`Qwen4-35B-A3B` UD-IQ2_XXS** adopted on `PolyStrata` (`138 tok/s` short, `17.25/23`) and `Basalt-Ampere` (`18.0/23` short, `8/8` long at `72.9 tok/s`, `2,249–2,455 tok/s` pp@16K); `llama.cpp` kept for `--mmproj` vision. Hard eval v2.1 ([hard-eval.md](experiments/llm-capability/hard-eval.md)): **Qwen4 26/31** > Gemma 12B 25/31 > Nemotron E4B ≈ Qwen3.5-9B. Smaller daily drivers (`llama.cpp`, `q8_0` KV): `gemma-4-12b-it-IQ4_XS` (**18/18** v2 w/ `budget=512` at `40.1 tok/s`, `9/9` NIAH `32K` w/ `-np 1`); `Qwen3.5-9B-UD-Q4_K_XL` (**16/18** v2, `9/9` NIAH `64K` w/ `-np 1`, `43–57 tok/s`); Bolt E4B **17/18** (`68.6 tok/s`); `gemma-4-E2B` (**17/18**, `121 tok/s`); `Qwen3.5-4B` (**14/18**, `69–98 tok/s`). Next: `Muse Glimmer 1.5` & `llama.cpp b13636` `--moe-cache-fit` ([lossless-formats.md](experiments/llm-capability/lossless-formats.md), [community-leads.md](experiments/llm-capability/community-leads.md)) |
 
 ## Privacy
 The screenshots in `data/` are real. No image, OCR text, amount, account digit or reference goes into
