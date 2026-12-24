@@ -243,3 +243,15 @@ baseline (44.2 tok/s) was measured that way. The main-display switch plus restar
 - **Cause:** Moving every routed expert layer out of dedicated GPU offload (`-cmoe`) into a `3.3–3.9 GiB` dynamic cache on 15.2 GB RAM forces cold expert slabs to stream from the mmapped GGUF on NVMe on every prefill and decode miss.
 - **Avoid:** Do not use `--moe-cache-fit` on 15.2 GB RAM; use `PolyStrata` or `Basalt-Ampere` (D-025, D-026) or `b13099` static `-ncmoe 24/28`.
 - **Verify:** `out/speed_b13636_q4_moefit_{mtp,nomtp}.json`.
+
+## Google Colab Public MCP API, port `8080`, and Jupyter `execute_code` stdout (2026-12-24)
+- **Symptom:** (1) `colab new` via legacy `/tun/m/assign` fails with 30s HTTP 503 on L4/A100 (retrying risks a temporary cooldown); (2) `llama-server` fails to bind default port `8080`; (3) bare `subprocess.run(...)` inside Jupyter `execute_code` drops subprocess output; (4) `execute_code` HTTP streams drop after ~5 min (`ChunkedEncodingError`) and long multi-step cells (`>35–55 min`) can receive a kernel `KeyboardInterrupt`; (5) `HF_HUB_ENABLE_HF_TRANSFER` is deprecated.
+- **Cause:** Colab occupies port `8080` for its own runtime proxy; IPython does not capture native child stdout unless piped; Google's HTTP proxy cuts long SSE streams around 5 min (while keeping the remote `executionId` alive).
+- **Avoid:** Use the Colab Public MCP API (`https://colaboratory.googleapis.com/mcp` with `X-Goog-User-Project: local-llm-colab` + `colab-cli` OAuth2 token) and reattach on `ChunkedEncodingError` using the same `executionId`; always pass `--port 18080` (now default in `colab_bench_v3.py`) and `HF_XET_HIGH_PERFORMANCE=1`; pipe child stdout/stderr in Python and tee to a log file; keep each `execute_code` cell bounded (e.g., 1 model or 1 stage per cell) and pull outputs immediately after each step.
+- **Verify:** `colab_bench_v3.py stage1 --dry-run` prints `--port 18080`; `test_v3_harness.py` passes `14/14`.
+
+## `Inkling-2-Mini-UD-IQ3_XXS` ignores `--reasoning off` on `llama.cpp` (2026-12-24)
+- **Symptom:** On `llama-server` (`commit 77fe485`, `--jinja --reasoning off`), `Inkling-2-Mini-UD-IQ3_XXS` scored `26/45` (`3/20` coding) with `18` 8,192-token truncations (`no code in response`) and took `61 min` on L4.
+- **Cause:** Despite `--reasoning off`, `25/45` tasks emitted uncapped `reasoning_content` (`content=''`) straight into the 8,192-token generation limit. Also, Unsloth moved `Inkling-2-Mini-UD-Q2_K_XL.gguf` from `Mainline_Support/` to the repo root (fixed in `colab_bench_v3.py`).
+- **Avoid:** Do not benchmark `Inkling-2-Mini` under `--reasoning off` without verifying `reasoning_content` stays empty or capping `--reasoning-budget`.
+- **Verify:** `experiments/llm-capability/out/v3_colab/stage1_inkling2_iq3xxs_t0_s42.json`.
