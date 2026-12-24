@@ -210,17 +210,43 @@ CANDIDATES: dict[str, CandidateSpec] = {
         est_download_gb=13.0,
         local_ram_note="13 GB single-file; tight ~18 GB RAM est.",
     ),
+    "gemma4_26b_iq4xs": CandidateSpec(
+        key="gemma4_26b_iq4xs",
+        label="Gemma-4-26B-A4B-it-UD-IQ4_XS",
+        group="research",
+        backend="llama_cpp",
+        files=(
+            ModelFileSpec("unsloth/gemma-4-26B-A4B-it-GGUF", "gemma-4-26B-A4B-it-UD-IQ4_XS.gguf", None, "gemma-4-26B-A4B-it-UD-IQ4_XS.gguf"),
+        ),
+        primary_file="gemma-4-26B-A4B-it-UD-IQ4_XS.gguf",
+        est_download_gb=13.6,
+        local_ram_note="12.66 GiB single-file; tight ~18 GB RAM est.",
+        default_stage1=False,
+    ),
+    "inkling2_iq3xxs": CandidateSpec(
+        key="inkling2_iq3xxs",
+        label="Inkling-2-Mini-UD-IQ3_XXS (wildcard)",
+        group="wildcard",
+        backend="llama_cpp",
+        files=(
+            ModelFileSpec("unsloth/Inkling-2-Mini-GGUF", "Inkling-2-Mini-UD-IQ3_XXS.gguf", None, "Inkling-2-Mini-UD-IQ3_XXS.gguf"),
+        ),
+        primary_file="Inkling-2-Mini-UD-IQ3_XXS.gguf",
+        est_download_gb=11.7,
+        local_ram_note="10.86 GiB single-file; Basalt-Ampere compatible (ignores --reasoning off on llama.cpp)",
+        default_stage1=False,
+    ),
     "inkling2_q2kxl": CandidateSpec(
         key="inkling2_q2kxl",
         label="Inkling-2-Mini-UD-Q2_K_XL (wildcard)",
         group="wildcard",
         backend="llama_cpp",
         files=(
-            ModelFileSpec("unsloth/Inkling-2-Mini-GGUF", "Mainline_Support/Inkling-2-Mini-UD-Q2_K_XL.gguf", "ea0c79b2ecd73669e774c8519b79bfabfddbc027", "Inkling-2-Mini-UD-Q2_K_XL.gguf"),
+            ModelFileSpec("unsloth/Inkling-2-Mini-GGUF", "Inkling-2-Mini-UD-Q2_K_XL.gguf", None, "Inkling-2-Mini-UD-Q2_K_XL.gguf"),
         ),
         primary_file="Inkling-2-Mini-UD-Q2_K_XL.gguf",
-        est_download_gb=11.5,
-        local_ram_note="~12.7 GiB VRAM; PolyStrata-only locally (no Basalt SSD fallback)",
+        est_download_gb=9.1,
+        local_ram_note="8.51 GiB single-file; Basalt-Ampere compatible",
         default_stage1=False,
     ),
 }
@@ -246,10 +272,11 @@ def download_candidate(spec: CandidateSpec, models_dir: Path, dry_run: bool = Fa
             print(f"          hf://{f.repo_id}@{f.revision or 'main'}/{f.filename} -> {cand_dir / (f.local_name or Path(f.filename).name)}")
         return primary_path
 
+    os.environ.setdefault("HF_XET_HIGH_PERFORMANCE", "1")
     try:
         from huggingface_hub import hf_hub_download  # type: ignore[import-not-found]
     except ImportError as exc:
-        raise RuntimeError("Install huggingface_hub first: pip install -q huggingface_hub hf_transfer") from exc
+        raise RuntimeError("Install huggingface_hub first: pip install -q huggingface_hub") from exc
 
     cand_dir.mkdir(parents=True, exist_ok=True)
     for f in spec.files:
@@ -613,7 +640,7 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--models-dir", default="/content/models", help="Local scratch dir for downloaded GGUF/basalt weights.")
         sp.add_argument("--llama-server", default="llama-server", help="Path to llama-server binary.")
         sp.add_argument("--basalt-bin", default=None, help="Path to basalt binary (required only for qwen4_stq_250).")
-        sp.add_argument("--port", type=int, default=8080, help="Local server port (default: 8080).")
+        sp.add_argument("--port", type=int, default=18080, help="Local server port (default: 18080; Colab occupies 8080).")
         sp.add_argument("--ctx", type=int, default=32768, help="Server context size (default: 32768).")
         sp.add_argument("--reasoning", default="off", choices=("off", "on"), help="Server reasoning mode (default: off).")
         sp.add_argument("--grounding-prompt", action="store_true", help="Pass --grounding-prompt to bench_v3.")
