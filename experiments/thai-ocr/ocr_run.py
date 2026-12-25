@@ -141,6 +141,107 @@ def extract_paddle_words(res: dict, scale: float = 1.0, word_split: bool = True,
     return words
 
 
+def parse_crop_pad(spec: str) -> tuple[int, int, int]:
+    """Parse PADDLE_CROP_PAD ('top,bot,x', 'top,bot', 'v', or '') into (pad_top, pad_bot, pad_x)."""
+    s = (spec or "").strip()
+    if not s or s == "0":
+        return (0, 0, 0)
+    parts = [p.strip() for p in s.split(",")]
+    if len(parts) not in (1, 2, 3):
+        raise ValueError(f"invalid PADDLE_CROP_PAD {spec!r}: expected 'v', 'top,bot', or 'top,bot,x'")
+    vals = [int(p) for p in parts]
+    if any(v < 0 for v in vals):
+        raise ValueError(f"invalid PADDLE_CROP_PAD {spec!r}: padding must be >= 0")
+    if len(vals) == 1:
+        return (vals[0], vals[0], 0)
+    if len(vals) == 2:
+        return (vals[0], vals[1], 0)
+    return (vals[0], vals[1], vals[2])
+
+
+def pad_quad_for_crop(points, pad_top: int, pad_bot: int, pad_x: int, h_img: int, w_img: int):
+    """Expand an ordered [TL, TR, BR, BL] quad for recognizer cropping, clamped to image bounds.
+
+    Returns (padded_quad_float32, should_rot90) where should_rot90 is computed from the unpadded
+    aspect ratio (>= 1.5) so vertical padding never flips a narrow digit box sideways.
+    """
+    import numpy as np
+
+    box_arr = np.array(points, dtype=np.float32, copy=True)
+    orig_w = float(max(np.linalg.norm(box_arr[0] - box_arr[1]), np.linalg.norm(box_arr[2] - box_arr[3])))
+    orig_h = float(max(np.linalg.norm(box_arr[0] - box_arr[3]), np.linalg.norm(box_arr[1] - box_arr[2])))
+    should_rot90 = (orig_w > 0.0) and (orig_h / orig_w >= 1.5)
+
+    if pad_top or pad_bot or pad_x:
+        v_down = (box_arr[3] - box_arr[0]) + (box_arr[2] - box_arr[1])
+        n_down = float(np.linalg.norm(v_down))
+        u_down = (v_down / n_down) if n_down > 1e-6 else np.array([0.0, 1.0], dtype=np.float32)
+
+        v_right = (box_arr[1] - box_arr[0]) + (box_arr[2] - box_arr[3])
+        n_right = float(np.linalg.norm(v_right))
+        u_right = (v_right / n_right) if n_right > 1e-6 else np.array([1.0, 0.0], dtype=np.float32)
+
+        box_arr[0] = box_arr[0] - u_down * pad_top - u_right * pad_x
+        box_arr[1] = box_arr[1] - u_down * pad_top + u_right * pad_x
+        box_arr[2] = box_arr[2] + u_down * pad_bot + u_right * pad_x
+        box_arr[3] = box_arr[3] + u_down * pad_bot - u_right * pad_x
+
+        box_arr[:, 0] = np.clip(box_arr[:, 0], 0, max(w_img - 1, 0))
+        box_arr[:, 1] = np.clip(box_arr[:, 1], 0, max(h_img - 1, 0))
+
+    return box_arr, should_rot90
+
+
+class _PaddedCropByPolys:
+    """Wrap PaddleX CropByPolys to pad recognizer crops without altering returned rec_polys."""
+
+    def __init__(self, orig_cropper, pad_top: int, pad_bot: int, pad_x: int):
+        self.orig = orig_cropper
+        self.pad_top = pad_top
+        self.pad_bot = pad_bot
+        self.pad_x = pad_x
+
+    def __call__(self, img, dt_polys):
+        if getattr(self.orig, "det_box_type", None) != "quad":
+            return self.orig(img, dt_polys)
+        import cv2
+        import numpy as np
+
+        h_img, w_img = img.shape[:2]
+        out = []
+        for poly in dt_polys:
+            bounding_box = cv2.minAreaRect(np.array(poly).astype(np.int32))
+            pts = sorted(list(cv2.boxPoints(bounding_box)), key=lambda x: x[0])
+            idx_a, idx_d = (0, 1) if pts[1][1] > pts[0][1] else (1, 0)
+            idx_b, idx_c = (2, 3) if pts[3][1] > pts[2][1] else (3, 2)
+            ordered = [pts[idx_a], pts[idx_b], pts[idx_c], pts[idx_d]]
+            padded, should_rot90 = pad_quad_for_crop(ordered, self.pad_top, self.pad_bot, self.pad_x, h_img, w_img)
+            crop_w = max(1, int(max(np.linalg.norm(padded[0] - padded[1]), np.linalg.norm(padded[2] - padded[3]))))
+            crop_h = max(1, int(max(np.linalg.norm(padded[0] - padded[3]), np.linalg.norm(padded[1] - padded[2]))))
+            pts_std = np.float32([[0, 0], [crop_w, 0], [crop_w, crop_h], [0, crop_h]])
+            M = cv2.getPerspectiveTransform(padded, pts_std)
+            dst_img = cv2.warpPerspective(
+                img, M, (crop_w, crop_h), borderMode=cv2.BORDER_REPLICATE, flags=cv2.INTER_CUBIC
+            )
+            if should_rot90:
+                dst_img = np.rot90(dst_img)
+            out.append(dst_img)
+        return out
+
+
+def attach_paddle_crop_pad(ocr_obj, pad_top: int, pad_bot: int, pad_x: int) -> bool:
+    """Attach recognizer crop padding to PaddleOCR's inner PaddleX pipeline; returns True if applied."""
+    if not (pad_top or pad_bot or pad_x):
+        return False
+    pipe = getattr(ocr_obj, "paddlex_pipeline", None)
+    inner = getattr(pipe, "_pipeline", pipe) if pipe is not None else None
+    orig = getattr(inner, "_crop_by_polys", None)
+    if inner is None or orig is None:
+        raise RuntimeError("Could not locate PaddleX _crop_by_polys hook for PADDLE_CROP_PAD")
+    inner._crop_by_polys = _PaddedCropByPolys(orig, pad_top, pad_bot, pad_x)
+    return True
+
+
 def _write_json_atomic(path: Path, data: dict) -> None:
     fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
@@ -283,6 +384,12 @@ def main(argv: list[str] | None = None) -> None:
             use_textline_orientation=False,
             **paddle_opts,
         )
+        # Asymmetric vertical padding on recognizer crops (default top=4, bot=2, x=0) preserves
+        # stacked Thai tone marks/vowels without inflating output OcrWord boxes or merging close lines
+        # (2026-12-25 diagnostic: lineman 48->56/56, slips 56->58/59, cards 96->107/112, seven 15->29/117).
+        # Set PADDLE_CROP_PAD=0 to disable.
+        pad_top, pad_bot, pad_x = parse_crop_pad(os.environ.get("PADDLE_CROP_PAD", "4,2,0"))
+        attach_paddle_crop_pad(ocr, pad_top, pad_bot, pad_x)
         scale = float(os.environ.get("PADDLE_SCALE", "1"))
 
         def read(path):

@@ -255,3 +255,9 @@ baseline (44.2 tok/s) was measured that way. The main-display switch plus restar
 - **Cause:** Despite `--reasoning off`, `25/45` tasks emitted uncapped `reasoning_content` (`content=''`) straight into the 8,192-token generation limit. Also, Unsloth moved `Inkling-2-Mini-UD-Q2_K_XL.gguf` from `Mainline_Support/` to the repo root (fixed in `colab_bench_v3.py`).
 - **Avoid:** Do not benchmark `Inkling-2-Mini` under `--reasoning off` without verifying `reasoning_content` stays empty or capping `--reasoning-budget`.
 - **Verify:** `experiments/llm-capability/out/v3_colab/stage1_inkling2_iq3xxs_t0_s42.json`.
+
+## PaddleOCR recognizer crop padding must preserve unpadded `rot90` aspect ratio (2026-12-25)
+- **Symptom:** Expanding PaddleX `CropByPolys` boxes vertically (to recover clipped Thai tone marks) can flip narrow single-character/digit boxes sideways if `CropByPolys.get_rotate_crop_image`'s `dst_img_height / dst_img_width >= 1.5` check runs on the padded box dimensions; separately, adding `pad_bot=4` or `pad_x=2` breaks close-set 7-Eleven headers (`0/21` / `2/21` pages read).
+- **Cause:** A `10×12` box (`ratio=1.2`) padded by `±4 px` vertically becomes `10×20` (`ratio=2.0 >= 1.5`), triggering `np.rot90`; and bottom/horizontal padding pulls adjacent tight receipt lines into the crop.
+- **Avoid:** Compute `should_rot90` from the **unpadded** box aspect ratio before applying padding, keep output `rec_polys` unchanged, and use asymmetric `PADDLE_CROP_PAD="4,2,0"` (now default in `experiments/thai-ocr/ocr_run.py`).
+- **Verify:** `experiments/thai-ocr/test_thai_ocr_scripts.py` (`test_pad_quad_for_crop_clamps_and_preserves_rot90`, `23/23` pass).

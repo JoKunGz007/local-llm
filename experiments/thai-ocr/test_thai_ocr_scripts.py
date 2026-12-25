@@ -297,6 +297,66 @@ class TestOcrRun(unittest.TestCase):
             self.assertEqual(summary2["slips"]["max_s"], 0.8)
             self.assertTrue(summary2["slips"].get("median_approx"))
 
+    def test_parse_crop_pad(self):
+        self.assertEqual(ocr_run.parse_crop_pad(""), (0, 0, 0))
+        self.assertEqual(ocr_run.parse_crop_pad("0"), (0, 0, 0))
+        self.assertEqual(ocr_run.parse_crop_pad("4"), (4, 4, 0))
+        self.assertEqual(ocr_run.parse_crop_pad("4,2"), (4, 2, 0))
+        self.assertEqual(ocr_run.parse_crop_pad("4, 2, 1"), (4, 2, 1))
+        for bad in ("-1,2,0", "4,-2", "1,2,3,4", "abc"):
+            with self.assertRaises(ValueError):
+                ocr_run.parse_crop_pad(bad)
+
+    def test_pad_quad_for_crop_clamps_and_preserves_rot90(self):
+        if np is None:
+            self.skipTest("numpy not installed")
+        # Axis-aligned quad near top edge: top clamps to 0, bottom expands +2, original untouched
+        quad = [[10.0, 2.0], [110.0, 2.0], [110.0, 22.0], [10.0, 22.0]]
+        padded, rot = ocr_run.pad_quad_for_crop(quad, pad_top=4, pad_bot=2, pad_x=0, h_img=100, w_img=200)
+        self.assertFalse(rot)
+        self.assertEqual(quad[0][1], 2.0)  # caller input not mutated
+        self.assertEqual(padded[0].tolist(), [10.0, 0.0])
+        self.assertEqual(padded[1].tolist(), [110.0, 0.0])
+        self.assertEqual(padded[2].tolist(), [110.0, 24.0])
+        self.assertEqual(padded[3].tolist(), [10.0, 24.0])
+
+        # Narrow digit box (10x12, ratio 1.2 < 1.5): adding vertical padding (20/10=2.0) must NOT trigger rot90
+        narrow = [[20.0, 20.0], [30.0, 20.0], [30.0, 32.0], [20.0, 32.0]]
+        _, rot_narrow = ocr_run.pad_quad_for_crop(narrow, pad_top=4, pad_bot=4, pad_x=0, h_img=100, w_img=100)
+        self.assertFalse(rot_narrow)
+
+        # Truly vertical box (10x20, ratio 2.0 >= 1.5) still sets rot90=True
+        tall = [[20.0, 20.0], [30.0, 20.0], [30.0, 40.0], [20.0, 40.0]]
+        _, rot_tall = ocr_run.pad_quad_for_crop(tall, pad_top=4, pad_bot=2, pad_x=0, h_img=100, w_img=100)
+        self.assertTrue(rot_tall)
+
+    def test_attach_paddle_crop_pad(self):
+        class DummyCropper:
+            det_box_type = "quad"
+
+        class DummyInner:
+            def __init__(self):
+                self._crop_by_polys = DummyCropper()
+
+        class DummyPipe:
+            def __init__(self):
+                self._pipeline = DummyInner()
+
+        class DummyOCR:
+            def __init__(self):
+                self.paddlex_pipeline = DummyPipe()
+
+        dummy = DummyOCR()
+        orig = dummy.paddlex_pipeline._pipeline._crop_by_polys
+        self.assertFalse(ocr_run.attach_paddle_crop_pad(dummy, 0, 0, 0))
+        self.assertIs(dummy.paddlex_pipeline._pipeline._crop_by_polys, orig)
+
+        self.assertTrue(ocr_run.attach_paddle_crop_pad(dummy, 4, 2, 0))
+        wrapped = dummy.paddlex_pipeline._pipeline._crop_by_polys
+        self.assertIsInstance(wrapped, ocr_run._PaddedCropByPolys)
+        self.assertIs(wrapped.orig, orig)
+        self.assertEqual((wrapped.pad_top, wrapped.pad_bot, wrapped.pad_x), (4, 2, 0))
+
 
 class TestSecondPass(unittest.TestCase):
     def test_mask_blind_digits_and_multiline(self):
