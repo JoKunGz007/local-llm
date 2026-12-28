@@ -1,25 +1,17 @@
-# Categorise: can a local model categorise the owner's bank transactions?
+# Categorise & Statement Insights: can a local model analyse the owner's bank statement rows?
 
-Started 2026-10-04. **Deferred**: the owner will first build categories in the finance app, then supply the answer key. The measuring half of personal-finance-app `PLAN.md` task 25 (decision D-090 there).
+Started 2026-10-04 as the measuring half of `personal-finance-app` `PLAN.md` task 25 (auto-categorisation, D-090 there).
+**Reframed & parked (D-030, 2026-12-28):** `personal-finance-app` already shipped categories, provenance/review tables, and deterministic rules (`D-245`, `D-249`) and explicitly has **no LLM categorisation step planned** (`personal-finance-app/PLAN.md` task 25). Kept here to test local LLM capability on **analysing bank statement rows for insights** (spending summaries, recurring/anomaly detection, merchant rollups, natural-language Q&A over local ledger exports — and optionally classifying leftover uncategorised merchants) later.
 This repo measures; the finance repo builds. Nothing here writes to the finance app's database.
 
 ## The question
-Can rules plus a model running on this laptop put the owner's transactions into the right category
-often enough to apply automatically? Automatic was the owner's choice (D-090 there): a few thousand rows
-are not something anyone clicks through. A wrong category moves no total and can be fixed, so the bar is
-"right most of the time and fast enough for a whole history", not "never wrong".
+Originally: can rules plus a local model categorise bank transactions automatically? Now (D-030): given exported bank statement rows (plus any existing deterministic categories/matches), how accurately and usefully can a local LLM analyse them for spending insights — without hallucinating totals, dates, or merchants?
 
-## What the finance repo already settled (task 25, D-090, D-097, D-190)
-- Storage exists: `transaction_overlays.category_id` / `description`, written only through `mutate_overlay`.
-  The categories page and a per-row editor shipped 2026-09-12 (D-190). Nothing is categorised yet.
-- A machine-applied category must stay distinguishable from the owner's own choice: its own provenance table,
-  which moves the backup version (D-097). That's the finance repo's build, not this repo's.
-- **Rules first.** Firefly-III-style rules ("description contains X → category Y") are the baseline. The model
-  is measured on what the rules leave, not against nothing.
-- **Where it runs.** D-090 called it a desk job, since the hosted server can't reach the laptop. The owner said
-  2026-10-04 they are fine with the hosted app reaching the laptop. That is the finance repo's call to make:
-  it needs a tunnel with authentication, the laptop must be on, and the call stays server-side so the CSP
-  doesn't change. This experiment doesn't depend on it; it only reports seconds per row.
+## What the finance repo already shipped (checked 2026-12-28: D-245, D-249, Open item 5)
+- **Categories & provenance are live (`D-245`, 2026-10-05, backup v14):** 32 active categories (14 one-level subcategories), append-only `category_provenance` (`owner`/`rule`/`match`/`model`) and `category_reviews` tables, running automatically on ledger open.
+- **Deterministic auto-categorisation is live (`D-245`, `D-249`, 2026-10-07):** own transfers → app matches (rides/deliveries/receipts) → owner history → `lib/category-rules.ts` keyword & amount-gated rules.
+- **No LLM categoriser is planned there** (`personal-finance-app/PLAN.md` task 25). Remaining uncategorised rows (`Open item 5`, 769/1,716 on 2026-10-21, with only 2 owner-settled rows for history) are mostly unlabelled repeat merchants, policy choices, deterministic rule tweaks (e.g. reading matched slip payees), and manual-by-nature rows (person transfers, opaque `รายการผ่าน INTERNET`) that statement text alone cannot resolve.
+- **Where a future local LLM would run:** `local-llm` desk/offline analysis over local exports first; live hosted calls remain the finance repo's call if ever needed.
 
 ## Data (real, stays local)
 - Input: each transaction's bank description, counterparty, direction, amount and date, exported from the
@@ -27,39 +19,21 @@ are not something anyone clicks through. A wrong category moves no total and can
   session. Only the fields above; no account numbers.
 - Report counts and percentages only. No description, name or amount goes into a doc, commit or chat.
 
-## Answer key
-None exists: the owner has categorised nothing yet (2026-10-04). So:
-1. **Category list first.** The owner decides it. Claude can propose one from counts of description patterns,
-   shown as counts per pattern, not as raw rows unless the owner grants a real-data read that session.
-2. **Labelled sample.** Claude drafts labels for a stratified sample (most-frequent counterparties plus a random
-   tail), the owner checks them on a review page, as with the OCR key (D-003, D-006). Around 300 rows to start.
-3. The checked labels can be imported into the finance app afterwards as the owner's own choices, so the work
-   isn't wasted.
+## Scope when resumed (statement-row insights)
+1. **Export:** read-only local export of statement rows (description, counterparty/matched label, existing category/source, direction, amount, date; no account numbers) into gitignored `data/transactions/` with owner approval.
+2. **Tool-assisted vs pure-prompt analysis:** test whether local daily drivers (`Qwen4-35B-A3B` on `PolyStrata`/`Basalt-Ampere`, `gemma-4-12b`, `Qwen3.5-9B`, `gemma-4-26B`) produce grounded spending insights (recurring charges, category/merchant trends, anomaly flags, natural-language queries) — comparing direct prompting vs Python/SQL tool calls so arithmetic stays exact.
+3. **Optional leftover categorisation:** only if still useful after `personal-finance-app` Open item 5, measure local models on the remaining named-merchant descriptions not covered by `lib/category-rules.ts` or owner history.
 
-## Method, cheapest first
-1. **Rule coverage.** How many rows do a few dozen keyword rules cover, and how accurate are they on the key?
-   Repeat counterparties (a shop, a transfer to a regular person) should dominate.
-2. **Model on the remainder.** Prompt with the category list and a few examples; ask for one category or "unsure".
-   An "unsure" counts as left for the owner, not as an error.
-3. **Optional:** similarity to already-labelled rows (embeddings), a cheap middle step between rules and a model.
-
-## Candidates (from training knowledge, 2026-10-04; check current versions before installing)
-Must fit 8 GB VRAM and read Thai.
-- **Typhoon 2** (SCB 10X, Thai-tuned; ~8B, 4-bit).
-- **Qwen3** around 8B at 4-bit.
-- **Gemma 3** (4B full or 12B 4-bit if it fits).
-Runtime: Ollama or llama.cpp, models in `models/` on D:.
-*(Update 2026-12-28: `D-009` / `D-025` chose `llama.cpp` (`models/gguf/`) / `PolyStrata` / `Basalt-Ampere` over Ollama; re-check against current local models — `Qwen3.5-9B`, `gemma-4-12b`, `gemma-4-E2B`, `Nemotron-3.5-Bolt-E4B`, `Qwen4-35B-A3B`, `gemma-4-26B` — when resuming.)*
+## Candidates (checked 2026-12-28)
+Runtime: `PolyStrata` / `Basalt-Ampere` / `llama.cpp` (`models/gguf/`, D-009 / D-025) — supersedes the 2026-10-04 Ollama/Typhoon-2/Qwen3/Gemma-3 shortlist. Current local models to test when resuming: `Qwen4-35B-A3B-UD-IQ2_XXS`, `gemma-4-26B-A4B-it-UD-Q3_K_M`, `gemma-4-12b-it-IQ4_XS`, `Qwen3.5-9B-UD-Q4_K_XL`, `gemma-4-E2B`.
 
 ## What to measure
-- Rules: rows covered and accuracy on the key.
-- Each model on the rules' remainder: accuracy, "unsure" rate, wrong-but-confident rate, per category.
-- Seconds per row and peak VRAM on the RTX 3070; time for the whole history.
+- Exactness on numeric/date claims against deterministic ground truth computed from the export (zero hallucinated totals or rows).
+- Usefulness/precision on recurring-merchant, trend, and anomaly insights (and, if tested, accuracy / "unsure" / wrong-but-confident rate on leftover merchants).
+- Wall time, tok/s, context fit (16K–64K for multi-month exports), and peak VRAM on the RTX 3070.
 
 ## Progress
-- 2026-10-04: plan written, then deferred. The owner will set up categories in the finance app from their own
-  transactions and hand over the answer key from there; that replaces steps 1-2 of "Answer key" above.
-  Resume when that key exists: export the transactions, then the rule baseline.
-- 2026-10-05: the owner will message the finance repo first (categories and the key come from there); the next
-  local-llm session picks this experiment up.
-- 2026-12-09 (D-009): paused to run `experiments/llm-capability/`; remains paused waiting for finance-app categories and answer key.
+- 2026-10-04: original categorisation plan written, then deferred pending finance-app categories and key.
+- 2026-10-05–2026-10-07 (finance repo): categories, provenance tables, and deterministic rules shipped in `personal-finance-app` (`D-245`, `D-249`).
+- 2026-12-09 (D-009): paused to run `experiments/llm-capability/`.
+- 2026-12-28 (D-030): cross-repo audit confirmed the original task-25 premise was stale (`personal-finance-app` has no LLM categoriser planned); reframed and kept parked to test local LLM statement-row analysis / insights later.
