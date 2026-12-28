@@ -6,7 +6,7 @@
 Can a local model on this laptop read Thai banking and shopping screenshots as well as Google Cloud Vision in the finance app? Measure, don't guess. Finance app keeps Vision (2026-09-30: 1,000 free units/mo, works from phone); a local engine is adopted only if it clearly wins and **replaces** Vision (`lib/vision-ocr.ts`, "No fallback, deliberately"). Whole-record LLM extraction was **dropped**: OCR only.
 
 ## Hardware (read 2026-09-30)
-Lenovo 82RD, AMD Ryzen 7 6800H (8 cores, 16 threads), **15.2 GB RAM**, Windows 11 Home; **NVIDIA RTX 3070 Laptop, 8 GB VRAM** (driver 546.92; 621.47 since 2026-12-15; Radeon unused); D: 233 GB, C: 82 GB. 8 GB VRAM fits a 3B VLM at full precision or ~7B at 4-bit.
+Lenovo 82RD, AMD Ryzen 7 6800H (8 cores, 16 threads), **15.2 GB RAM**, Windows 11 Home; **NVIDIA RTX 3070 Laptop, 8 GB VRAM** (driver 546.92; 621.47 since 2026-12-15; Radeon unused); D: 233 GB, C: 82 GB (2026-09-30; D: 165.1 GB, C: 63.4 GB on 2026-12-28). 8 GB VRAM fits a 3B VLM at full precision or ~7B at 4-bit.
 
 ## Contract, baselines & candidates
 Finance parsers (`lib/slip-ocr.ts`) consume `OcrWord[]`: `{ text: string; left: number; top: number; right: number; bottom: number }` (axis-aligned pixel boxes; parsers rebuild lines by vertical overlap for Thai tone marks and ignore engine line grouping). Vision uses `DOCUMENT_TEXT_DETECTION` with language hints `["th", "en"]`. Word-box engines (PaddleOCR, EasyOCR) plug straight in; text/markdown VLMs (Typhoon OCR, SCB 10X Qwen2.5-VL 3B/7B, Qwen3-VL via Ollama or llama.cpp) need boxes or parser rewrites (count that cost).
@@ -25,7 +25,7 @@ Measure each subject separately (results on one don't govern another). Baselines
 
 ## Progress
 
-Checkpoint 2026-10-04. Both engines run on CPU over all 71 images; proxy scores only (not the measure).
+Checkpoint 2026-12-25 (D-028–D-029): keep Vision; `ocr_run.py` defaults to `vpad4-2` (`56/56` LINE MAN), Typhoon OCR V2 and OpenThai 2.2 rejected, and leak-free synthetic `th_PP-OCRv5_mobile_rec` fine-tuning (`V1`/`V2`) is active (see `§ Next round` below; earlier 2026-10-04/05 baselines follow for history).
 
 **Subjects as sampled** (the subject name is used in every file name, e.g. `ground_truth/<subject>.jsonl`):
 
@@ -54,7 +54,7 @@ as `ground_truth/<subject>.draft.jsonl`. How the key was made: D-003; how it was
 **Engines** (D-004): CPU builds. EasyOCR 1.7.2 / torch 2.14.0+cpu in `.venv/easyocr`; PaddleOCR 3.7.0 /
 paddlepaddle 3.3.1 in `.venv/paddle` (PP-OCRv5 server det + `th_PP-OCRv5_mobile_rec`, oneDNN off, see GOTCHAS).
 Weights cached in `models/` on D:. GPU builds (2026-10-05, CUDA 12.6 on driver 546.92 / CUDA 12.3): torch
-2.14.0+cu126 in `.venv/easyocr-gpu`, paddlepaddle-gpu 3.3.1 cu126 in `.venv/paddle-gpu`; `--gpu` writes `out/<engine>-gpu/`.
+2.14.0+cu126 in `.venv/easyocr-gpu`, paddlepaddle-gpu 3.3.1 cu126 in `.venv/paddle-gpu`; `--gpu` writes `out/<engine>-gpu/`. OpenThai 2.2 (2026-12-25, rejected D-029): `.venv/openthai` + `models/openthai2.2/`.
 
 **Real result, 2026-10-05** (finance app's shipped parsers over each engine's `out/`, scored against the checked
 key; harness and full write-up in the finance repo's gitignored `.runtime/local-ocr-compare.*`). Replaces the
@@ -105,7 +105,7 @@ results are identical on CPU and GPU.
 | cards | 0.46 s / 0.55 s | 1.36 s / 2.13 s |
 | peak VRAM | 1,827 MB | 2,960 MB |
 
-**Remaining (LINE MAN weighs most, D-007):** (1) Confirm Paddle's `text_det_unclip_ratio 2.5` LINE MAN setting on held-out screenshots (re-run command in finance `.runtime/local-ocr-compare.RESULT.md`); (2) Evaluate Typhoon OCR / Qwen-VL counting parser-work cost.
+**Remaining (2026-10-05, superseded by 2026-12-25 `vpad4-2`, D-028–D-029 & `§ Next round` below):** (1) Confirm Paddle's `text_det_unclip_ratio 2.5` LINE MAN setting on held-out screenshots (replaced by `vpad4-2`; earlier re-run command in finance `.runtime/local-ocr-compare.RESULT.md`); (2) Evaluate Typhoon OCR / Qwen-VL counting parser-work cost (done in D-014 / D-028).
 
 **Word-box splitting check, 2026-12-23 (`ocr_run.py` GPU, finance parsers):**
 - `return_word_box=True` (`paddle-gpu-wordbox`): **regressed badly** — PaddleOCR 3.x shatters Thai/digit runs into 1–3 char sub-boxes (`len=1`: `382 → 1,681`, `len=2`: `41 → 933`), dropping LINE MAN `48→0/56` (`MALFORMED_LINE`×7), 7-Eleven `15→0/117` (`NOT_A_RECEIPT`×21), cards `96→58/112` (21 wrong), slips `53/59` (2 wrong).

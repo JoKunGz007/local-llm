@@ -65,7 +65,7 @@ is. If a GPU run ever disagrees with CPU, upgrade that one package first. The in
 - **Symptom:** a resumable wheel grew past its real size (750 MB for a 552 MB file) after a restart.
 - **Cause:** stopping the Claude background task killed the shell, not the `sh fetch.sh` loop or its `curl`, so two
   loops appended to one file. Separately, curl's own `--retry` restarts a `-C -` download from zero.
-- **Avoid:** `fetch.sh` now takes a lock dir, retries only in its own loop, and checks the final size against the
+- **Avoid:** `fetch.sh` (historical/removed; replaced by `experiments/llm-capability/download.ps1` and `fetchbox`) took a lock dir, retried only in its own loop, and checked the final size against the
   server's. After stopping a download, kill leftover `sh`/`curl` processes whose command line names `fetch.sh` or `.whl`.
 - **Check:** `tasklist //FI "IMAGENAME eq curl.exe"` shows at most one curl.
 
@@ -114,8 +114,8 @@ is. If a GPU run ever disagrees with CPU, upgrade that one package first. The in
   restart the apps it lists, and run `off` afterwards (restores the earlier preferences). Run it from a normal terminal:
   the Claude app's shell sees a private copy of HKCU, so writes from there don't reach other apps. The app's
   Terminal panel runs the owner's real shell, so Claude can run it there (`run_in_terminal`) instead.
-- **Check:** `tools/llm-gpu-mode.ps1 status` (VRAM used + apps still on the dGPU). Not yet measured: how much VRAM a
-  full restart actually frees.
+- **Check:** `tools/llm-gpu-mode.ps1 status` (VRAM used + apps still on the dGPU). Measured later (2026-12-15 below): restarting Edge, Spotify, Steam and LINE with the laptop as main display dropped dGPU use from `~1,000` to `~620 MiB` on HDMI; switching Mi Monitor to left-top USB-C → DP (2026-12-23) keeps idle dGPU VRAM at `0 MiB`. (2026-12-13 note: how much VRAM a
+  full restart actually frees was unmeasured until 2026-12-15.)
 
 ## Python scripts crash printing non-ASCII to the console
 - **Symptom:** `UnicodeEncodeError: 'charmap' codec can't encode character '\xb1'` (or `≠`) at a `print`; the
@@ -152,7 +152,7 @@ add Thai-text fields to vision golds without checking the rendering first. Check
 
 ## `bench_cap.build_server_cmd` has no `--mmproj` (2026-12-14)
 Vision runs need the projector; `bench_vision.py` appends `--mmproj` itself and defaults `-b 2048 -ub 2048` (plus `--image-max-tokens 2048` when supported, updated 2026-12-23).
-itself. Other scripts reusing `build_server_cmd` won't load vision unless they do the same.
+Other scripts reusing `build_server_cmd` won't load vision unless they do the same.
 
 ## llama.cpp vision: image tokens silently capped (2026-12-14)
 - **Gemma-family projectors** (Gemma 4, Nemotron Bolt E4B): the server logs `cap image_max_tokens ... to 512
@@ -191,6 +191,7 @@ baseline (44.2 tok/s) was measured that way. The main-display switch plus restar
 - **Verify:** `git diff --stat` shows only the lines you meant; `head -c3 <file> | od -An -tx1` is not `ef bb bf`.
 
 ## Strata app on Windows: engine, tokenizer, and the GGUF allow-list (2026-12-15)
+> Historical: Strata was rejected in D-019/D-020 and `models/strata/` was removed.
 - The app finds no engine until the package sits at `%LOCALAPPDATA%\Strata\components\shapes\q4_lite\engine\<version>-windows-x86_64-cuda-cuda12\`
   (`strata update` would download 0.1.73 cuda13 instead of our 0.1.79 q4_lite).
 - The Compact `.strata` download has no tokenizer: put the four HF files (`tokenizer.json`, `tokenizer_config.json`, `chat_template.jinja`,
@@ -208,7 +209,7 @@ baseline (44.2 tok/s) was measured that way. The main-display switch plus restar
 - Symptom: slicing `UD-IQ2_XXS` shard 1 (`11.88 GB`) from 256 → 224 experts with upstream `yanyu03/qwen4-224-expert-prune`'s `prune_gguf.py` produced a `9.65 GB` file instead of `10.65 GB` (smaller than `11.88 * 224/256`).
 - Cause: upstream `GGML_TYPES` had wrong `type_size_bytes` for `IQ2_XXS` (`54` vs `66`), `IQ2_XS` (`66` vs `74`), `IQ3_XXS` (`74` vs `98`), and `IQ1_S` (`98` vs `50`) — unnoticed by upstream because they only sliced `UD-IQ4_XS`.
 - Avoid: use the corrected `GGML_TYPES` (`16: (256, 66)`, `17: (256, 74)`, `18: (256, 98)`, `19: (256, 50)`) and assert every source tensor's `tensor_nbytes(dims, ttype)` matches its actual `next_offset - offset` span (`< align` padding) before writing.
-- Verify: `prune_gguf_local.py` prints `verified all 911 source tensor byte spans against GGML_TYPES` and writes `10.65 GB` for 224E.
+- Verify: `prune_gguf_local.py` (disposable local script, not tracked) printed `verified all 911 source tensor byte spans against GGML_TYPES` and wrote `10.65 GB` for 224E.
 
 ## PaddleOCR 3.7 word-box NumPy scalars, array truthiness & `return_word_box=True` Thai shattering (2026-12-23)
 - **Symptom:** (1) `isinstance(poly[0], (int, float))` is `False` on `np.int32`/`np.float32` 1D boxes from `text_word_boxes` (`TypeError: 'numpy.int32' object is not subscriptable`), and `res.get("text_word_region") or res.get("text_word_boxes")` raises `ValueError: The truth value of an array with more than one element is ambiguous`; (2) passing `return_word_box=True` on Thai `PP-OCRv5` shatters strings into 1–3 char sub-boxes (`len=1`: `382 → 1,681`, `len=2`: `41 → 933`), tanking finance parsers (`lineman` `48→0/56`, `seven` `15→0/117`, `cards` `96→58/112` with 21 wrong fills).

@@ -1,6 +1,6 @@
 # Hard eval (`bench_hard.py`) — spec and results
 
-Status: current, checked 2026-12-23 (v2.1 is the active suite; later 4-run D-021 protocol and D-025 PolyStrata/Basalt-Ampere engine scores are logged in `DECISIONS.md` and `PLAN.md`; v2 and v1 sections below are history)
+Status: current, checked 2026-12-28 (v2.1 local suite; later D-021/D-025/D-026/D-027 scores and `bench_v3.py` live in `DECISIONS.md` and `PLAN.md`; v2 and v1 sections below are history)
 
 Why: the 18-task `bench_cap.py` suite is at its ceiling (16–18/18 for most models), so it can't tell
 Gemma 4 12B IQ4_XS apart from Qwen4-35B-A3B IQ2_XXS. This suite is harder, scored in code (no LLM
@@ -12,16 +12,17 @@ script; no real data.
 - New script `bench_hard.py` beside `bench_cap.py`. Import its server helpers (`wait_for_health`,
   `post_chat`, server spawn, `run_python_tests`, `extract_python_code`) instead of copying them; same
   CLI flags as `bench_cap.py` (`--ngl --ctx --ctk --ctv --reasoning --reasoning-budget --np --batch
-  --load-mode --extra-args --server --device --base-url --model-name --port --out`).
+  --ubatch --skip-tools --load-mode --extra-args --server --device --base-url --model-name --port --out`).
 - Extra flags: `--only <ids or categories, comma-separated>`, `--skip-long`, `--long-tokens 16000,28000`
   (approximate prompt sizes for the long tasks; needs `--ctx` ≥ 32768 for 28000), `--max-tokens`
-  (default 4096), `--self-test`.
+  (default `None`, per-category 8192/2048/4096 in v2.1; 4096 in v1), `--grounding-prompt`, `--temperature`,
+  `--seed`, `--overwrite`, `--self-test`.
 - Per task record: pass (bool), partial score 0–1 where natural (fraction of hidden tests, fraction
   of required fields), wall time, prompt/completion tokens, reasoning tokens if the server reports
   them, `finish_reason` (`length` = fail, flagged), and a one-line detail. Never write model output
   text to stdout; full responses go to the JSON only (`out/` is gitignored).
 - Summary table on stdout: per category pass count, total, total wall time, mean tok/s.
-- Output: `out/hard_<model_stem>_rea-<reasoning>.json`.
+- Output: `out/hard_v2.1_<model_stem>_rea-<reasoning>[_rbN][_gp][_tT_sS].json` (v1 used `out/hard_<model_stem>_rea-<reasoning>.json`).
 - `--self-test`: no model; feed each scorer a gold response (must pass) and 1–2 wrong responses (must
   fail); exit non-zero on any mismatch. Tool tasks are tested by replaying a scripted gold call
   sequence through the tool loop.
@@ -42,7 +43,7 @@ files stay as the v2 baseline.
   facts; never invent facts from memory. If no match exists, say 'not found' without guessing. If multiple
   matches return, list them and ask which the user wants. If a tool returns a format error fixable from the
   user's message, retry with corrected arguments."
-- Self-test: 216 checks.
+- Self-test: 232 checks (expanded from 216 in `d28e857`).
 
 ### v2.1 results (2026-12-14, overnight queue, downloads idle)
 Unattended queue (`.tmp/queue_v21.sh`, 23 runs, 00:37–03:07, all exit 0), files `out/v21_*.json`. Qwen4 =
@@ -128,7 +129,7 @@ ctx 12288, reasoning off.
   Qwen models miss slip months; Gemma/Nemotron don't. All models get 14–15/21 7-Eleven totals (subtotal trap); the net
   wording didn't help Qwen4. Gemma 12B left 2 totals empty instead of guessing. Gemma E4B (32/57) misses 15 slip dates and 7 of 21 7-Eleven
   totals. Gemma E2B (3/57) is unusable here: slip totals 34/36 but dates 4/36, 7-Eleven
-  totals 4/21 and dates 0/21. Projectors: `models/gguf/mmproj/*-mmproj-F16.gguf` (unsloth, SHA-256 verified by fetchbox).
+  totals 4/21 and dates 0/21. Projectors: `models/gguf/mmproj/*-mmproj-F16.gguf` and `models/gguf/Qwen4-35B-A3B-UD-IQ2_XXS/mmproj-F16.gguf` (unsloth, SHA-256 verified by fetchbox).
 - The ledger values originally came from the finance app's Vision + parser pipeline, so that pipeline scores 57/57
   by construction (on receipts that reached the ledger); it is the reference, not a competitor.
 
@@ -179,7 +180,7 @@ v2.1 short flags with ik spellings (`-dple` for `-lzm on`, `--spec-type mtp`, mm
 `--load-mode skip`). Per request against the llama.cpp baseline's first 5 coding tasks: prefill 9–12 ms/token
 vs 2–6, decode 28–45 ms/token vs 20–24, output 2.1K–8.2K tokens (two hit the 8,192 cap) vs 0.4K–1.1K. MTP
 accepted 73–90 %. 18 min for 5 tasks vs ~6 min for the whole short set, so it was stopped. The output length
-suggests reasoning off is not honoured or it loops (not checked). **Not worth pursuing** on this box.
+suggests reasoning off is not honoured or it loops (later confirmed in D-015 audit: missing `--jinja` caused `--reasoning off` to be ignored). **Not worth pursuing** on this box.
 
 ### Reddit "trunk matters" quant claim ([r/LocalLLM 1yjyil1](https://www.reddit.com/r/LocalLLM/comments/1yjyil1/), 2026-12-15): no-go
 Claim: 8-bit attention/delta-net/shared expert plus BF16 hyper-connections, with 4-bit experts, beats generic quants
@@ -391,6 +392,3 @@ dated memos / changelogs / staff records plus generated filler, sized by `--long
   `-ncmoe 28`, MTP off for long prompts (superseded: the clean re-check in § v2 results moved long prompts to `-ncmoe 24`, D-013); flag tuning is exhausted on this RAM, so only more RAM (or a
   smaller model) would fix long-context speed.
 
-## Check before use (v1; done 2026-12-13, see the first real run above)
-`--self-test` passes; then one real run on Qwen3.5-4B (cheap) to see the loop and long-prompt sizing
-work. Expected: harder than `bench_cap.py`, so small models should land well below 14/14.

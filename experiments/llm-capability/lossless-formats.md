@@ -1,6 +1,6 @@
 # Lossless BF16 / KV-Cache Format Evaluation
 
-Status: Historical (lossless formats paused 2026-12-10; E4B/Qwen4 baselines superseded by hard-eval.md and D-025), checked 2026-12-23
+Status: Historical (lossless formats paused 2026-12-10; E4B/Qwen4 baselines superseded by hard-eval.md and D-025; staged `models/amaf/` cleaned up), checked 2026-12-28
 
 Follow-up inside [llm-capability](PLAN.md) testing whether lossless BF16 weight compression (`q12h`/`Q11B` and `AmaFloat`) or lossless KV-cache compression (`Q12KV`, `--kvz`) improves VRAM fit or speed on the 8 GB RTX 3070 Laptop GPU (`sm_86`, driver `546.92`).
 
@@ -44,7 +44,7 @@ Follow-up inside [llm-capability](PLAN.md) testing whether lossless BF16 weight 
   - `bench_cap.py --skip-tools` (`--hz --ctx 8192`, [json](out/cap_gemma-4-E2B-it-AmaFloat_hz_rea-off.json), [log](out/amafloat_serve_e2b_hz_8k.log)): **12/14 PASS** (`coding 4/5`, `json_tools 1/1`, `reasoning 4/4`, `thai 3/4`), `avg_gen = 73.4 tok/s`, `wall = 85.2 s` (misses: `code_parse_cron`, `thai_en_mixed` emitted `thai=0`). Server logged `1,232.7–2,353.0 tok/s` prefill and `71.5–83.0 tok/s` decode.
   - `bench_niah.py` (`--hz --kvz --ctx 32768`, [json](out/niah_gemma-4-E2B-it-AmaFloat_hz_kvz_32k.json), [log](out/amafloat_serve_e2b_hz_kvz_32k.log)): **9/9 PASS** (`88.6 s` wall), `443.3 MiB` KVZ cache (`5,376 MiB` VRAM used, `2,656 MiB` free), `1,081.0–2,189.3 tok/s` prefill and `50.6–67.3 tok/s` decode across `5,131` / `10,327` / `19,829` actual prompt tokens (`--lengths 8192,16384,31500` fell back to `len(text)//4` because `amafloat-serve.exe` has no `/tokenize` route).
   - `bench_niah.py` true-31.5K (`--hz --kvz --ctx 32768 --chars-per-tok 6.35`, [json](out/niah_gemma-4-E2B-it-AmaFloat_hz_kvz_true32k.json), [log](out/amafloat_serve_e2b_hz_kvz_true32k.log)): **9/9 PASS** (`177.5 s` wall) across `8,122–8,124` (`1,783.3–1,871.6 tok/s` pp, `61.8–65.4 tok/s` tg), `16,312` (`1,258.2–1,262.0 tok/s` pp, `55.2–56.0 tok/s` tg), and `31,432` actual prompt tokens (`791.0–793.3 tok/s` pp, `45.6–47.8 tok/s` tg).
-- **Staged model files:** `models/amaf/gemma-4-E2B-it-AmaFloat/` holds `config.json`, `generation_config.json`, `tokenizer.json`, `tokenizer_config.json`, `chat_template.jinja`, and `README.md`.
+- **Staged model files (later cleaned up; `models/amaf/` now empty):** `models/amaf/gemma-4-E2B-it-AmaFloat/` held `config.json`, `generation_config.json`, `tokenizer.json`, `tokenizer_config.json`, `chat_template.jinja`, and `README.md`.
 - **Apples-to-apples baseline: `gemma-4-E2B-it-Q4_K_M.gguf` (`2.89 GiB`, CUDA `b13099`, `-ngl 99 -fa on -ctk q8_0 -ctv q8_0`, 2026-12-10):**
   - `bench_hw.py` (`0/4096/8192/16384/32768`, [json](out/gemma-4-E2B-it-Q4_K_M_ngl99_kvq8_0.json)): baseline `1,414 MiB`, peak **`3,789 MiB`** VRAM (`+2,375 MiB` delta, `46.1 s`). `pp512`: `12,482.91 / 7,243.46 / 5,133.39 / 3,313.75 / 1,933.08` tok/s; `pp2048`: `11,957.29 / 7,288.39 / 5,272.61 / 3,400.01 / 1,943.66` tok/s; `tg128`: `133.42 / 124.18 / 116.96 / 105.03 / 88.41` tok/s.
   - `bench_cap.py` (`--ctx 8192 --np 1 --batch 512 --reasoning off`, [json](out/cap_gemma-4-E2B-it-Q4_K_M_rea-off.json)): **17/18 PASS** (`13/14` non-tool vs `12/14` on `AmaFloat`; `coding 4/5`, `json_tools 5/5`, `reasoning 4/4`, `thai 4/4`), `avg_gen = 120.67 tok/s`, `wall = 52.4 s`, `chars/tok: th=3.111, en=5.874` (only miss: `code_parse_cron`).
@@ -90,6 +90,6 @@ Follow-up inside [llm-capability](PLAN.md) testing whether lossless BF16 weight 
 - **Downloaded, verified (SHA-256) in `fetchbox` (2026-12-13); Swift and the drafter since benchmarked on eval v2 / v2.1 (D-013, D-014):**
   - `Swift-Qwen4-35B-A3B-IQ2_XXS` (`models/gguf/Swift-Qwen4-35B-A3B-IQ2_XXS/`; part 2 is a hardlink to the identical Unsloth n-gram shard).
   - `sagittarius-a` DFlash2 drafter `models/gguf/drafters/Qwen4-35B-A3B-DFlash2-MXFP4.gguf` (`211 MiB`).
-  - Strata `0.2.30` installer + `strata-q4-lite-0.1.79` CUDA 12 engine (`bin/strata/`, not installed).
+  - Strata `0.2.30` installer + `strata-q4-lite-0.1.79` CUDA 12 engine (`bin/strata/`, later installed, tested & rejected in D-019/D-020).
 - **Downloaded (queued in `fetchbox` 2026-12-13; on disk 2026-12-15):** `#16` Strata `Qwen4-35B-A3B-Compact.strata` (11.49 GB) and `#17` `Qwen4-35B-A3B-PLE-Q4.gguf` (11.52 GB; a different file from Unsloth's table shard, so no hardlink) into `models/strata/`, from `strata-engine/Qwen4-35B-A3B-Strata` (both tested and deleted after D-019/D-020); `#18` Unsloth `mmproj-F16.gguf` (899 MB, vision for Qwen4) into `models/gguf/Qwen4-35B-A3B-UD-IQ2_XXS/` (used for the Qwen4 vision runs, [hard-eval.md](hard-eval.md)).
 - Test queue and engine options: [community-leads.md](community-leads.md).

@@ -10,6 +10,7 @@ Data: `data/receipts_sample/` was copied from personal-finance-app's gitignored 
 (113 files, 23 MB) and is gitignored here too.
 
 ## D-002 · 2026-09-30 · No subagents at the start
+> Superseded by D-005 (2026-10-04).
 Why: a few small scripts that nearly every task edits, which is the claude-cache-timer case in
 claude-usage, not ge150-fw. Scripts that print summaries are cheaper than delegating.
 Revisit: if median context per main call passes ~200K, or long CUDA/driver debugging dominates, add
@@ -27,6 +28,7 @@ ground truth only once checked. LINE MAN rows leave out the name, phone and addr
 Rejected: seeding the key from Vision's output, because it would bias the key toward the engine being compared against.
 
 ## D-004 · 2026-09-30 · Accuracy on CPU first; GPU timing later
+> Update 2026-12-28: GPU builds and RTX 3070 timing completed 2026-10-05 (`experiments/thai-ocr/PLAN.md`).
 > Caveat 2026-12-23 (audit): EasyOCR `cards` differed CPU (`97/112`) vs GPU (`94/112`); `ocr_run.py` also violated the `OcrWord[]` word-box contract (emitting line-level boxes without `return_word_box=True` / splitting) until fixed 2026-12-23.
 Why: the network gives ~280 KB/s and drops connections, so the 2.6 GB CUDA build of PyTorch would take
 hours, and the local DNS does not resolve Paddle's GPU wheel host (`paddle-whl.cdn.bcebos.com`).
@@ -36,6 +38,7 @@ Versions checked 2026-09-30: paddleocr 3.7.0, paddlepaddle 3.3.1, easyocr 1.7.2,
 (3.14 is the machine default; 3.13 chosen for wheel availability).
 
 ## D-005 · 2026-10-04 · Orchestrator with three subagents (replaces D-002)
+> Update 2026-12-28: `llm-investigator` is now pinned to `model: opus`, `effort: medium` (`.claude/agents/llm-investigator.md`, `CLAUDE.md`).
 Why: the owner asked for the personal-finance-app pattern now, before D-002's 3–5-session measurement.
 Engine runs, install trouble and tracebacks are about to dominate, which is D-002's own revisit trigger.
 How: `.claude/agents/` holds `llm-investigator` (read-only, session model), `llm-implementer` (Sonnet,
@@ -87,6 +90,7 @@ Noted for the finance repo: the owner is fine with the hosted app calling a mode
 D-090's "desk job" there; that build choice (tunnel, auth, laptop on) is the finance repo's to record.
 
 ## D-009 · 2026-12-09 · Pause finance-app experiments; start general local LLM capability benchmark
+> Update 2026-12-28: `thai-ocr` resumed in D-028–D-029 (`categorise` stays paused); driver updated to `621.47`, and text Qwen4 moved to `PolyStrata` / `Basalt-Ampere` in D-025.
 Why: the owner paused personal-finance-app items (`categorise` and `thai-ocr` follow-ups) to measure what this laptop can do as a general-purpose local LLM host.
 How: `experiments/llm-capability/` runs in two phases — Phase 1 establishes the hardware ceiling first (prompt/generation tok/s, peak VRAM, context-depth scaling, and the GPU/CPU offload cliff across a 4B / 9B / 14B `Q4_K_M` ladder), because quality tests only matter for models that run at usable speed; Phase 2 runs a scripted suite (coding, JSON/tool calling, general reasoning, Thai/Thai-English) on the models that clear Phase 1.
 Runtime: portable `llama.cpp` (`b13099`, CUDA 12.4 build, with Vulkan as fallback if CUDA 12.4 fails on driver `546.92`) in `bin/llama-cpp/`, weights in `models/gguf/`. Chosen over Ollama/LM Studio for reproducible low-level measurements without background services.
@@ -105,6 +109,7 @@ How:
 Evidence: `experiments/llm-capability/PLAN.md`, `experiments/llm-capability/bench_hw.py`, `experiments/llm-capability/bench_niah.py`, `experiments/llm-capability/bench_cap.py`.
 
 ## D-011 · 2026-12-13 · Stay in Hybrid mode; free dGPU VRAM per run instead
+> Update 2026-12-28: USB-C → DP on the left-top port was later verified in D-020 (`0 MiB` idle dGPU VRAM), superseding the HDMI workaround while on DP.
 Why: CUDA speed is the same in every mode; only free VRAM differs. dGPU-only would put the whole desktop
 on the RTX 3070; iGPU-only (`llt feature set hybrid-mode onigpuonly`) powers it off, so no CUDA and no
 external monitor (it is on HDMI, which `Win32_VideoController` shows driven by the NVIDIA adapter).
@@ -176,6 +181,7 @@ which reads as a banned "web service"/"remote proxy" under the Colab FAQ.
 Evidence: owner in chat; Colab FAQ https://research.google.com/colaboratory/faq.html (secondhand on the full list).
 
 ## D-017 · 2026-12-15 · Drop `--moe-cache-mib` on 16 GB RAM; next Strata Compact, then a pruned custom quant on Colab
+> Update 2026-12-28: Strata Compact rejected in D-019; D-015 superseded by D-025 (`PolyStrata` / `Basalt-Ampere`).
 > Update 2026-12-15: the Colab prune is parked; ready-made pruned GGUFs are tried locally first (D-022).
 Why: the 6-run matrix (`bench_speed.py`, `out/speed_*.json`) found no win. Best was cache 3600 at `-ncmoe 40`: +6 % tg at
 depth 0 (bar was +15 %), -6 % at 16K, prefill 240 vs 936 tok/s, disk read 21.7 vs 0.5 GB per 100 generated tokens.
@@ -251,12 +257,14 @@ coding + tool tasks, no shared-memory spill and the speed or disk-read bar. Try 
 Colab spend; Colab only if a prune has to be re-quantised from BF16.
 
 ## D-023 · 2026-12-16 · Reject REAP50 128-expert Qwen4; pivot to n-gram shard profiling + gentler 224E local GGUF slicing
+> Update 2026-12-28: Steps (1)–(3) resolved (`per_layer_token_embd` `IQ3_XXS`/`Q3_K` ruled out `2026-12-16`; `224E` rejected in D-024; `thai-ocr` run in D-028–D-029). Selection file path: `models/gguf/Qwen4-35B-A3B-REAP50-anik/selections/qwen4-reap50.json`.
 > Caveat 2026-12-16 (audit): speed compared REAP50 `-ncmoe 28` vs baseline `-ncmoe 24` (equal ~7.3 GiB VRAM, 4 extra CPU layers) and REAP50 spilled `282.6 MiB` shared VRAM at 16K. Quality collapse is verified genuine (`--ple` load + GGUF headers/templates checked).
 Why: overnight 4-run D-021 eval on `Qwen4-35B-A3B-16GB-REAP50-UD-Q4_K_XL.gguf` (`-ncmoe 28`, MTP off — GGUF lacks MTP layers — `--ple` reusing our `UD-IQ2_XXS` shard 2) scored **14.25 ± 1.26 / 23** (coding **4.25/9** vs 5.5, tools **5.50/7** vs 7/7 with `ht_error_recovery` 0/4, grounding 4/4, Thai 0.5/3), failing both D-021/D-022 bars even at Q4_K_XL. Clean speed was also slower than `UD-IQ2_XXS` (`-ncmoe 24` MTP off: `39.8` vs `43.2 tok/s` @0, `36.7` vs `40.8 tok/s` @16K, `1,726` vs `1,824 tok/s` pp@16K). Slicing our 2-bit `UD-IQ2_XXS` to the same 128-expert `qwen4-reap50.json` would not clear quality. Note: `anik-jha` REAP25 keeps 25% (64 experts, more aggressive), so skip it too.
 How: delete the 13.39 GB REAP50 GGUF (keep `selections/qwen4-reap50.json` for reference). Long-term order: (1) profile n-gram shard (`per_layer_token_embd.weight`) share of 16K-prompt disk reads on `UD-IQ2_XXS` and test whether `b13099` accepts `IQ3_XXS`/`Q3_K` on that tensor (benefits every Qwen4 variant); (2) test gentler GGUF-to-GGUF slicing (`jianghu03/qwen4-35b-a3b-224e`, 224 experts, imatrix-scored, keeps MTP) directly on our `UD-IQ2_XXS` shard 1; (3) once Qwen4 settles, move to `experiments/thai-ocr/PLAN.md` § Next round; keep Qwen4 + Kiwix/local-doc MCP in the Grounding backlog.
 Evidence: `out/reap50_overnight.log`, `out/reap50_t*.json`, `out/speed_{base,reap50}_clean_*.json` (gitignored).
 
 ## D-024 · 2026-12-16 · Reject coding-calibrated 224E Qwen4 prune; broader-calibration or 240E retry left open
+> Update 2026-12-28: Qwen4 text daily drivers moved to `PolyStrata` / `Basalt-Ampere` in D-025; `240E` retry remains optional backlog (`experiments/llm-capability/PLAN.md` § Later).
 > Caveat 2026-12-23 (audit): total-score gap (`-0.50`) is ~1 SE (`SD=0.96, n=4`); every MTP arm spilled `402–535 MiB` shared VRAM, and `nomtp` `224E` 16K hit `27–30×` standby-cache disk thrash (`1.83–2.30 GB`, `-3.5` to `-4.8 tok/s`).
 Why: losslessly sliced `Qwen4-35B-A3B-UD-IQ2_XXS` shard 1 from 256 → 224 experts (`11.88 → 10.65 GB`, `-1.23 GB`, hardlinked shard 2, all 911 tensors byte-verified, `blk.40` MTP sliced from its own `--nextn` imatrix counts on a ~15.8K-token held-out coding/tool-JSON/technical-English corpus, `0.42%` avg pruned mass). Two fresh-context `pro` adversarial audits confirmed the slicer is bug-free and single-turn `prompt_tokens` match 100%, but under the patched `bench_hard.py` scorer (`base4` offline re-scored: `17.25 → 17.75 ± 0.96 / 23` via `hg_counterfactual_calc` `+2`), 4-run D-021 `q4_224e` (`-ncmoe 26 + draft-mtp`) scored **17.25 ± 0.96 / 23** (`-0.50` overall) and regressed **`-1.25` tasks** on Qwen4's core D-022 target (`coding + tools`: **11.25/16** vs **12.50/16** — `tools 6.00/7` every run vs `7.00/7`, `ht_ambiguous 1/4` vs `4/4` via premature booking, `hc_csv_quoted 0/4` vs `3/4`, plus two 8,192-token self-correction loops). On same-day controlled `bench_speed.py`, coding-calibrated `224E` dropped prose MTP acceptance (`0.63–0.69 → 0.50–0.58`), leaving equal-VRAM MTP slower (`38.3/39.1` vs `40.1/43.7 tok/s`) despite `~4%` lower per-step latency (`~67 vs ~70 ms/step`) and `0.86–0.87` MTP acceptance on coding/tool tasks; without MTP (`-ncmoe 20` vs `24`), `224E` gained `+1.6 tok/s` at d0 (`43.5` vs `41.9`) and `+87 tok/s` `pp@16K` (`1,798` vs `1,710`). (`bench_hard.py`'s `50.98 vs 38.70 tok/s` was confounded by `base4`'s RAM-pressure run at `-ncmoe 28`.)
 How: stock `UD-IQ2_XXS` (D-015 / D-018) remains the Qwen4 daily driver. Leave one optional follow-up open for next session: broader English + tool-refusal + coding calibration and/or gentler `240E` slicing (testing `nomtp` speed in isolation without sweep-order standby-cache thrash); if that also misses D-021/D-022, close Qwen4 pruning and delete the pruned GGUFs.
@@ -281,6 +289,7 @@ How: D-025's short daily drivers stand (`PolyStrata --kv nvfp4` for fast sampled
 Evidence: `out/speed_basalt_q4_dflash2_k8v4_s8*.json`, `out/basalt_q4_dflash2_k8v4_t*.json`, `out/basalt_q4_dflash2_k8v4_extra_t*.json`, `out/basalt_q4_dflash2_k8v4_long_t0_s42.json`, `out/basalt_q4_dflash2_k8v4*.server.log`, `out/speed_basalt_glimmer_*.json`, `out/speed_b13636_*.json` (gitignored).
 
 ## D-027 · 2026-12-24 · Keep Qwen4 `UD-IQ2_XXS` after 10-model Colab `bench_v3` funnel (no new downloads)
+> Update 2026-12-28: `gemma-4-26B-A4B-it-UD-Q3_K_M.gguf` (`11.85 GiB`) has since been downloaded and SHA-256 verified to `models/gguf/gemma-4-26B-A4B-it-UD-Q3_K_M/` for local benchmarking; `thai-ocr` ran in D-028–D-029.
 Why: Screened 10 candidates on `bench_v3.py` (45 code-scored tasks: 20 coding incl. 5 multi-turn sandbox agents, 15 research, 10 tools) on a Google Colab L4 24 GB VM (`llama-server` commit `77fe485`, `--ctx 32768`, `q8_0` KV, `--reasoning off`, ~14.1 CUs total; VM deleted cleanly after Stage 2, `182.57` CUs remaining).
 - **Stage 1 (greedy `t=0, seed=42`, 10 models):** `gemma4_26b_q3km` **`36/45`** (`80.0%`, C `14/20` incl. `5/5` agent, R `15/15`, T `7/10`, `4` trunc, `60.4 tok/s`), `gemma4_26b_iq4xs` **`35/45`** (`77.8%`, C `12/20` w/ `3/5` agent, R `15/15`, T `8/10`, `2` trunc, `57.4 tok/s`), baseline **`qwen4_iq2xxs`** **`34/45`** (`75.6%`, C `10/20` w/ `3/5` agent, R `15/15`, T `9/10`, `0` trunc, `68.6 tok/s`), `groot_q4km` `32/45` (C `9/20`, `2` trunc, `1,103` toks/solved), `qwen4_gsq_iq2s` `31/45` (paired cleanly with Unsloth `IQ4_NL` PLE shard 2, `0` trunc), `gemma4_26b_q2kxl` `31/45` (agent collapsed `1/5`), `tiel_iq3xxs` `30/45` (C `7/20`), `qwen4_iq2xs` `30/45`, `groot_iq3xs` `29/45`, `inkling2_iq3xxs` `26/45` (C `3/20`, `18` truncs — audit confirmed `inkling2_iq3xxs` ignored `--reasoning off`, emitting uncapped `reasoning_content` on `25/45` tasks).
 - **Stage 2 (3 sampled seeds `t=0.25`, `seeds 101/202/303`, finalists chosen via unanimous Gemini Neon + Opus 5.6 consult):**

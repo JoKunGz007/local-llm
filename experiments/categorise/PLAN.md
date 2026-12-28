@@ -49,6 +49,7 @@ Must fit 8 GB VRAM and read Thai.
 - **Qwen3** around 8B at 4-bit.
 - **Gemma 3** (4B full or 12B 4-bit if it fits).
 Runtime: Ollama or llama.cpp, models in `models/` on D:.
+*(Update 2026-12-28: `D-009` / `D-025` chose `llama.cpp` (`models/gguf/`) / `PolyStrata` / `Basalt-Ampere` over Ollama; re-check against current local models — `Qwen3.5-9B`, `gemma-4-12b`, `gemma-4-E2B`, `Nemotron-3.5-Bolt-E4B`, `Qwen4-35B-A3B`, `gemma-4-26B` — when resuming.)*
 
 ## What to measure
 - Rules: rows covered and accuracy on the key.
@@ -61,3 +62,4 @@ Runtime: Ollama or llama.cpp, models in `models/` on D:.
   Resume when that key exists: export the transactions, then the rule baseline.
 - 2026-10-05: the owner will message the finance repo first (categories and the key come from there); the next
   local-llm session picks this experiment up.
+- 2026-12-09 (D-009): paused to run `experiments/llm-capability/`; remains paused waiting for finance-app categories and answer key.

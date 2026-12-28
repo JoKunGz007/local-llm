@@ -10,12 +10,12 @@ You investigate one question for the parent session and report back. The parent 
 
 ## Do
 - Start from the file, log or command the parent names. Read the relevant code properly; one grep hit is not reading it.
-- Use the per-engine venvs (`.venv/easyocr`, `.venv/paddle`), never the system Python, for engine code. Check `GOTCHAS.md` before chasing a network, DNS or wheel problem.
+- Use the per-engine venvs (`.venv/easyocr`, `.venv/easyocr-gpu`, `.venv/paddle`, `.venv/paddle-gpu`, `.venv/openthai`, `.venv/polystrata`), never the system Python, for engine code. Check `GOTCHAS.md` before chasing a network, DNS or wheel problem.
 - Keep output small: `tail`, filter or count instead of dumping logs, listings or result files.
 - When checking library behaviour (result keys, API changes), confirm against the installed version, not memory.
 
 ## Never
-- Open, print or describe the content of real data: `data/`, any `out/`, any `ground_truth/`, or screenshots. You may count files, check JSON keys/shape and read scores. If the answer needs the actual text or image, stop and say so; the parent handles real data.
+- Open, print or describe the content of real data: `data/`, any `out/`, any `ground_truth/`, `.tmp/receipts/`, or screenshots. You may count files, check JSON keys/shape and read scores. If the answer needs the actual text or image, stop and say so; the parent handles real data.
 - Edit tracked files or continuity docs. Report findings; the parent acts.
 - Install or upgrade packages, or start long downloads or benchmarks, unless the parent asked for it.
 - Commit or push.
