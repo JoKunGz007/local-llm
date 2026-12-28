@@ -14,10 +14,10 @@ What can models running on this laptop actually do, measured rather than guessed
   **72.9 tok/s** (`2,249–2,455 tok/s` prefill). Reading total and date from 57 real receipts, Gemma 4 12B and
   Nemotron E4B got 48 right, Qwen4 42.
 - **Thai OCR:** local engines have not yet replaced Google Cloud Vision on my own banking and delivery-app
-  screenshots — fine-tuned PaddleOCR (`v6_medium_det + Synth V1 ep4`, `min_conf=0.50`) now passes **5/5 held-out
-  Dec-2026 LINE MAN orders** (`56/56` old layout) and `116/117` 7-Eleven (`1/1` held-out), while `Synth V3 ep3`
-  lifted 7-Eleven payment methods (`1/13 → 6/8`) and cards (`109/112`, `0w`) before 6-epoch decimal-space
-  overfitting, so my finance app keeps Vision (D-028–D-031).
+  screenshots — fine-tuned PaddleOCR (`v6_medium_det + Synth V1 ep4`, `min_conf=0.50`) passes **5/5 held-out
+  Dec-2026 LINE MAN orders** (`56/56` old layout) and `116/117` 7-Eleven (`1/1` held-out), while geometry-matched
+  `Synth V4` eliminated `100%` of CTC decimal splits (`279/279` prices, `10/13` exact payment) with a `Synth V4.1`
+  spacing fix deferred for later, so my finance app keeps Vision (D-028–D-032).
 
 Scripts were written with Claude Code; I chose the questions, checked the answer keys by hand and decided
 what the numbers mean. Details and raw figures are in each experiment's `PLAN.md`.
@@ -36,9 +36,9 @@ what the numbers mean. Details and raw figures are in each experiment's `PLAN.md
 ## Experiments
 | Experiment | Question | Status |
 |---|---|---|
-| [thai-ocr](experiments/thai-ocr/PLAN.md) | Can a local engine match Google Vision on Thai banking and shopping screenshots? | Keep Vision (D-028–D-031, 2026-12-28): Typhoon OCR V2 (`0.8B`/`2B`) and OpenThai 2.2 rejected; `v6_medium_det + Synth V1 ep4 (min_conf=0.50, 0.18–0.41 s/img, 1.05 GB VRAM)` hits `5/5` held-out Dec-2026 LINE MAN, `56/56` old LM, `116/117` 7-Eleven (`1/1` held-out, `1/13` pay), `59/59` slips, `36/36` `quick_check` amts, and `99/112` (`0w`) cards; `Synth V3 ep3` lifted payment to `6/8` (`75%`) & cards to `109/112` (`0w`) before 6-epoch decimal-space overfitting (`ep4–ep6`). Next: optional 4-epoch Cosine rerun of `Synth V3` data |
+| [thai-ocr](experiments/thai-ocr/PLAN.md) | Can a local engine match Google Vision on Thai banking and shopping screenshots? | Keep Vision (D-028–D-032, 2026-12-28): Typhoon OCR V2 (`0.8B`/`2B`) and OpenThai 2.2 rejected; `v6_medium_det + Synth V1 ep4 (min_conf=0.50, 0.18–0.41 s/img, 1.05 GB VRAM)` stays best unified checkpoint (`5/5` Dec-2026 LM, `56/56` old LM, `116/117` 7-Eleven, `1/1` held-out, `59/59` slips, `36/36` `quick_check` amts, `99/112` `0w` cards); geometry-matched `Synth V4` hit `0` decimal splits (`279/279` prices) & `10/13` 7-Eleven payment before multi-word Thai `letter_spacing` glued `ยอดสุทธิ <N> ชิ้น`. Deferred: `Synth V4.1` (single-token price spacing only) |
 | [categorise](experiments/categorise/PLAN.md) | Can a local LLM analyse bank statement rows for insights (originally finance-app task 25 categorisation)? | Parked (D-030, 2026-12-28): finance app already shipped categories & rules (`D-245`/`D-249`, no LLM categoriser planned); kept for future local-LLM statement-analysis / insight experiments |
-| [llm-capability](experiments/llm-capability/PLAN.md) | How capable is this laptop for running local LLMs (speed/VRAM ceiling, then coding/tools/reasoning/Thai)? | Active follow-up (D-025–D-027, 2026-12-24): **`Qwen4-35B-A3B` UD-IQ2_XXS** stays daily driver (`33.67/45` Colab `bench_v3`, `9/10` tools; `PolyStrata` `138 tok/s` short, `Basalt-Ampere` `18.0/23` short & `8/8` long at `72.9 tok/s`, `llama.cpp b13099` for `--mmproj` vision; hard eval v2.1 **26/31** in [hard-eval.md](experiments/llm-capability/hard-eval.md)). Small daily drivers: `gemma-4-12b-it-IQ4_XS` (`18/18`), `Qwen3.5-9B` (`16/18`, `64K`), `gemma-4-E2B` (`17/18`, `121 tok/s`). Next: local `gemma-4-26B-Q3_K_M` & `PolyStrata` follow-ups ([lossless-formats.md](experiments/llm-capability/lossless-formats.md), [community-leads.md](experiments/llm-capability/community-leads.md)) |
+| [llm-capability](experiments/llm-capability/PLAN.md) | How capable is this laptop for running local LLMs (speed/VRAM ceiling, then coding/tools/reasoning/Thai)? | Active follow-up (D-025–D-027, 2026-12-28): **`Qwen4-35B-A3B` UD-IQ2_XXS** stays daily driver (`33.67/45` Colab `bench_v3`, `9/10` tools; `PolyStrata` `138 tok/s` short, `Basalt-Ampere` `18.0/23` short & `8/8` long at `72.9 tok/s`, `llama.cpp b13099` for `--mmproj` vision; hard eval v2.1 **26/31** in [hard-eval.md](experiments/llm-capability/hard-eval.md)). Small daily drivers: `gemma-4-12b-it-IQ4_XS` (`18/18`), `Qwen3.5-9B` (`16/18`, `64K`), `gemma-4-E2B` (`17/18`, `121 tok/s`). Next priority: `64K–256K` real filled context scaling (`Basalt-Ampere` + `strata-relic` + `PolyStrata`), plus local `gemma-4-26B-Q3_K_M` ([community-leads.md](experiments/llm-capability/community-leads.md), [lossless-formats.md](experiments/llm-capability/lossless-formats.md)) |
 
 ## Privacy
 The screenshots in `data/` are real. No image, OCR text, amount, account digit or reference goes into
