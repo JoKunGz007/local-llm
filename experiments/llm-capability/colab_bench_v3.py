@@ -67,6 +67,9 @@ class CandidateSpec:
 
 UNSLOTH_QWEN4_REPO = "unsloth/Qwen4-35B-A3B-GGUF"
 UNSLOTH_QWEN4_REV = "3260a77d6f04ad2a5b227b1915b6a1d148140fad"
+UNSLOTH_QWEN4_UD35_REV = "b068eeccbecff93347583944ec4d42bca763b8ce"
+ORA_QWEN4_REPO = "oracomputing/Qwen4-35B-A3B-Ora-GGUF"
+ORA_QWEN4_REV = "9ec7eff2ded6ad0ed4b62ed43c0de63f1065e07b"
 ISTA_QWEN4_REPO = "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF"
 ISTA_QWEN4_REV = "5ad37d0645bfce69cab202c1077fad1243e25bed"
 UNSLOTH_IQ4NL_PLE = ModelFileSpec(
@@ -149,6 +152,90 @@ CANDIDATES: dict[str, CandidateSpec] = {
         local_ram_note="9.52 GiB experts / 24.68 GiB total; Basalt-only (requires --basalt-bin on L4/Ampere)",
         default_stage1=False,
         notes="Enable via --models including qwen4_stq_250 when --basalt-bin is built/available on Colab.",
+    ),
+    "qwen4_ora_260": CandidateSpec(
+        key="qwen4_ora_260",
+        label="Qwen4-35B-A3B-Ora-2.6bpw (GGUF)",
+        group="qwen4_upgrade",
+        backend="llama_cpp",
+        files=(
+            ModelFileSpec(ORA_QWEN4_REPO, "Qwen4-35B-A3B-Ora-2.6bpw-00001-of-00002.gguf", ORA_QWEN4_REV, "Qwen4-35B-A3B-Ora-2.6bpw-00001-of-00002.gguf"),
+            ModelFileSpec(ORA_QWEN4_REPO, "Qwen4-35B-A3B-Ora-2.6bpw-00002-of-00002.gguf", ORA_QWEN4_REV, "Qwen4-35B-A3B-Ora-2.6bpw-00002-of-00002.gguf"),
+        ),
+        primary_file="Qwen4-35B-A3B-Ora-2.6bpw-00001-of-00002.gguf",
+        est_download_gb=23.4,
+        local_ram_note="11.05 GiB shard1 + identical 10.73 GiB IQ4_NL PLE shard2; standard llama.cpp b13045+ w/ MTP",
+        extra_server_args=("-ot", "per_layer_token_embd=CPU"),
+        default_stage1=False,
+    ),
+    "qwen4_ud35_iq2xxs": CandidateSpec(
+        key="qwen4_ud35_iq2xxs",
+        label="Qwen4-35B-A3B-UD3.5-IQ2_XXS (2026-12-28)",
+        group="qwen4_upgrade",
+        backend="llama_cpp",
+        files=(
+            ModelFileSpec(UNSLOTH_QWEN4_REPO, "UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf", UNSLOTH_QWEN4_UD35_REV, "Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf"),
+            ModelFileSpec(UNSLOTH_QWEN4_REPO, "UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00002-of-00002.gguf", UNSLOTH_QWEN4_UD35_REV, "Qwen4-35B-A3B-UD-IQ2_XXS-00002-of-00002.gguf"),
+        ),
+        primary_file="Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf",
+        est_download_gb=23.9,
+        local_ram_note="11.55 GiB shard1 (+0.49 GiB vs Dec 10) + identical 10.73 GiB IQ4_NL PLE shard2",
+        extra_server_args=("-ot", "per_layer_token_embd=CPU"),
+        default_stage1=False,
+    ),
+    "qwen4_ud35_iq2xs": CandidateSpec(
+        key="qwen4_ud35_iq2xs",
+        label="Qwen4-35B-A3B-UD3.5-IQ2_XS (2026-12-28)",
+        group="qwen4_upgrade",
+        backend="llama_cpp",
+        files=(
+            ModelFileSpec(UNSLOTH_QWEN4_REPO, "UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf", UNSLOTH_QWEN4_UD35_REV, "Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf"),
+            ModelFileSpec(UNSLOTH_QWEN4_REPO, "UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf", UNSLOTH_QWEN4_UD35_REV, "Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf"),
+        ),
+        primary_file="Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf",
+        est_download_gb=24.5,
+        local_ram_note="12.11 GiB shard1 + identical 10.73 GiB IQ4_NL PLE shard2",
+        extra_server_args=("-ot", "per_layer_token_embd=CPU"),
+        default_stage1=False,
+    ),
+    "bonsai25_q2_0_mtp": CandidateSpec(
+        key="bonsai25_q2_0_mtp",
+        label="Ternary-Bonsai-2.5-27B-Q2_0-mtp (wildcard)",
+        group="wildcard",
+        backend="llama_cpp",
+        files=(
+            ModelFileSpec("prism-ml/Ternary-Bonsai-2.5-27B-GGUF", "Ternary-Bonsai-2.5-27B-Q2_0-mtp.gguf", "28a7093cc25bc151cc2b284c5570f12ce343fdcf", "Ternary-Bonsai-2.5-27B-Q2_0-mtp.gguf"),
+        ),
+        primary_file="Ternary-Bonsai-2.5-27B-Q2_0-mtp.gguf",
+        est_download_gb=7.9,
+        local_ram_note="7.37 GiB single-file (Qwen3.8-27B hybrid-attn + MTP, fits 8 GB VRAM); verify --reasoning off",
+        default_stage1=False,
+    ),
+    "qwen4_stq_250_v3": CandidateSpec(
+        key="qwen4_stq_250_v3",
+        label="Qwen4-35B-A3B-STQ-2.500bpw-8GB v3 (Basalt)",
+        group="qwen4_upgrade",
+        backend="basalt",
+        files=(
+            ModelFileSpec("florian862-art/Qwen4-35B-A3B-STQ-Basalt", "Qwen4-35B-A3B-STQ-2.500bpw-8GB.basalt", "58b1cbd6553fa2e92d0413e93529b7b99fc0d3e2", "Qwen4-35B-A3B-STQ-2.500bpw-8GB.basalt"),
+        ),
+        primary_file="Qwen4-35B-A3B-STQ-2.500bpw-8GB.basalt",
+        est_download_gb=26.5,
+        local_ram_note="9.52 GiB experts / 24.68 GiB total; Basalt STQ PAIR1 v8 (DFlash-2/MTP + Vision)",
+        default_stage1=False,
+    ),
+    "qwen4_stq_225_xylo": CandidateSpec(
+        key="qwen4_stq_225_xylo",
+        label="Qwen4-35B-A3B-STQ-2.25bpw Xylolabs (Basalt)",
+        group="qwen4_upgrade",
+        backend="basalt",
+        files=(
+            ModelFileSpec("Xylolabs/Qwen4-35B-A3B-Basalt", "Qwen4-35B-A3B-STQ-2.25bpw.basalt", "31636224eddd90305d76d54d3021daf33f98c610", "Qwen4-35B-A3B-STQ-2.25bpw.basalt"),
+        ),
+        primary_file="Qwen4-35B-A3B-STQ-2.25bpw.basalt",
+        est_download_gb=25.4,
+        local_ram_note="23.61 GiB total (0.1307 mean KL); Basalt STQ PAIR1 v8",
+        default_stage1=False,
     ),
     "tiel_iq3xxs": CandidateSpec(
         key="tiel_iq3xxs",
@@ -327,17 +414,24 @@ def build_server_command(
     if spec.backend == "basalt":
         if not basalt_bin:
             raise ValueError(f"Candidate {spec.key} requires --basalt-bin")
-        return [
+        cmd = [
             basalt_bin,
             "serve",
             str(model_path),
             "--host", "127.0.0.1",
             "--port", str(port),
+            "--health-loading", "503",
             "--max-context", str(ctx),
-            "--kv", "int8",
+            "--kv", "k8v4",
+            "--ple-io", "direct",
+            "--prompt-cache", "0",
+            "--conversation-cache-mib", "0",
             "--spec", "0",
-            *spec.extra_server_args,
         ]
+        if reasoning == "off":
+            cmd.extend(["--reasoning-effort", "none"])
+        cmd.extend(spec.extra_server_args)
+        return cmd
     cmd = [
         llama_server,
         "-m", str(model_path),
