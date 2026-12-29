@@ -1,6 +1,6 @@
 # Audit Remediation & Next-Session Plan (2026-12-16)
 
-Status: Historical (harness fixes landed in `d28e857`, doc caveats & REAP50 cleanup completed, 224E evaluated in D-024, engines adopted in D-025), checked 2026-12-28
+Status: Historical (harness fixes landed in `d28e857`, doc caveats & REAP50 cleanup completed, 224E evaluated in D-024, engines adopted in D-025), checked 2026-12-29
 
 Context: An adversarial 3-subagent audit on 2026-12-16 verified that REAP50's capability collapse is real (`--ple` loaded cleanly, chat templates/vocabs byte-for-byte identical), but uncovered several harness/measurement bugs and confounded comparisons in D-015, D-017, D-018, D-020, and D-023. This session added the `DECISIONS.md` gate in [CLAUDE.md](../../CLAUDE.md) and built [compare.py](compare.py). Execute the items below next session in order.
 
@@ -13,7 +13,7 @@ Context: An adversarial 3-subagent audit on 2026-12-16 verified that REAP50's ca
 
 ### 1.2 `bench_hard.py`
 - **Tool loop `reasoning_content` & pass consistency (`L3350-3363`):**
-  - Preserve/inspect `reasoning_content` when `content` is empty on a `stop` turn, OR document/fix fallback so valid tool chains aren't falsely marked `"no final answer within the turn limit"` (fixes `v21_q9_rb512_gp.json` `ht_error_recovery` / `ht_distractors`).
+  - Preserve/inspect `reasoning_content` when `content` is empty on a `stop` turn, OR document/fix fallback so valid tool chains aren't falsely marked `"no final answer within the turn limit"` (fixes `v21_q9_rb512_gp.json` `ht_error_recovery` / `ht_distractors`; landed in `d28e857` by logging `empty_content_has_rc` without fallback recovery).
   - When `not final` or `truncated` (`L3366-3369`) forces `passed = False`, also handle `score` consistently (don't leave `passed=False, score=1.0` on `ht_nested_schema` or `score=0.545` leaking from truncated runs).
 - **`score_hg_calc` (`L2585-2588`):** Use `found[-1]` instead of `found[0]` (consistent with `parse_answer` at `L2913-2916`), so self-corrections like `**credits=60** ... credits=72` pass instead of failing on the first draft number.
 - **`score_ambiguous` (`L2160`):** Accept clear clarifying requests without requiring a literal `"?"` (e.g. `"Please specify which venue..."`).

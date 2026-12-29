@@ -1,6 +1,6 @@
 # Lossless BF16 / KV-Cache Format Evaluation
 
-Status: Historical (lossless formats paused 2026-12-10; E4B/Qwen4 baselines superseded by hard-eval.md and D-025; staged `models/amaf/` cleaned up), checked 2026-12-28
+Status: Historical (lossless formats paused 2026-12-10; E4B/Qwen4 baselines superseded by hard-eval.md and D-025; staged `models/amaf/`, Swift, and drafter weights cleaned up), checked 2026-12-29
 
 Follow-up inside [llm-capability](PLAN.md) testing whether lossless BF16 weight compression (`q12h`/`Q11B` and `AmaFloat`) or lossless KV-cache compression (`Q12KV`, `--kvz`) improves VRAM fit or speed on the 8 GB RTX 3070 Laptop GPU (`sm_86`, driver `546.92`).
 
@@ -87,9 +87,9 @@ Follow-up inside [llm-capability](PLAN.md) testing whether lossless BF16 weight 
 ## Downloads & benchmark status
 - **Verified & benchmarked:** `#7` `gemma-4-E2B-it-Q4_K_M.gguf` (`2.89 GiB`); `NVIDIA-Nemotron-3.5-Bolt-E4B-UD-Q4_K_XL.gguf` & `gemma-4-E4B-it-Q4_K_M.gguf` (2026-12-13, above).
 - **Benchmarked 2026-12-13:** `Qwen4-35B-A3B-UD-IQ2_XXS` (`11.06 GiB` + `10.73 GiB`) — probe and depth sweep above, hard eval in [hard-eval.md](hard-eval.md). Flags: `--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU -ncmoe 28 -ctk q4_0 -ctv q4_0` (long prompts `-ncmoe 24`, D-013), after `tools/llm-gpu-mode.ps1 on` and closing heavy apps.
-- **Downloaded, verified (SHA-256) in `fetchbox` (2026-12-13); Swift and the drafter since benchmarked on eval v2 / v2.1 (D-013, D-014):**
-  - `Swift-Qwen4-35B-A3B-IQ2_XXS` (`models/gguf/Swift-Qwen4-35B-A3B-IQ2_XXS/`; part 2 is a hardlink to the identical Unsloth n-gram shard).
-  - `sagittarius-a` DFlash2 drafter `models/gguf/drafters/Qwen4-35B-A3B-DFlash2-MXFP4.gguf` (`211 MiB`).
+- **Downloaded, verified (SHA-256) in `fetchbox` (2026-12-13); Swift and the drafter since benchmarked (D-013, D-014, D-041) and deleted from disk:**
+  - `Swift-Qwen4-35B-A3B-IQ2_XXS` (`models/gguf/Swift-Qwen4-35B-A3B-IQ2_XXS/`, deleted after D-013/D-014; re-tested & rejected on `bench_v3` in D-041; part 2 was a hardlink to the identical Unsloth n-gram shard).
+  - `sagittarius-a` DFlash2 drafter `models/gguf/drafters/Qwen4-35B-A3B-DFlash2-MXFP4.gguf` (`211 MiB`, deleted after D-013).
   - Strata `0.2.30` installer + `strata-q4-lite-0.1.79` CUDA 12 engine (`bin/strata/`, later installed, tested & rejected in D-019/D-020).
 - **Downloaded (queued in `fetchbox` 2026-12-13; on disk 2026-12-15):** `#16` Strata `Qwen4-35B-A3B-Compact.strata` (11.49 GB) and `#17` `Qwen4-35B-A3B-PLE-Q4.gguf` (11.52 GB; a different file from Unsloth's table shard, so no hardlink) into `models/strata/`, from `strata-engine/Qwen4-35B-A3B-Strata` (both tested and deleted after D-019/D-020); `#18` Unsloth `mmproj-F16.gguf` (899 MB, vision for Qwen4) into `models/gguf/Qwen4-35B-A3B-UD-IQ2_XXS/` (used for the Qwen4 vision runs, [hard-eval.md](hard-eval.md)).
 - Test queue and engine options: [community-leads.md](community-leads.md).

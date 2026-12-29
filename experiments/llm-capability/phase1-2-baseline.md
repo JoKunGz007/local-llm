@@ -1,5 +1,5 @@
 # LLM Capability — Phase 1 & Phase 2 Baseline (2026-12-09..10)
-Status: current, checked 2026-12-29
+Status: Historical (2026-12-09..10 llama.cpp b13099 / driver 546.92 baseline archived from PLAN.md; Qwen3.5-4B removed), checked 2026-12-29
 
 Historical Phase 1 (hardware ceiling, offload cliff, NIAH, `llama-perplexity` KV check) and Phase 2 (`bench_cap.py` v2, 18 tasks) baseline measurements archived verbatim from [PLAN.md](PLAN.md) (`llama.cpp b13099` CUDA 12.4 on RTX 3070 Laptop 8 GB VRAM, driver `546.92`).
 

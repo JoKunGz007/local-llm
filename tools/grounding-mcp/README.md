@@ -1,5 +1,7 @@
 # Grounding MCP servers
 
+Status: current, checked 2026-12-29
+
 Self-contained stdlib tools for grounding local models (`llama-server`, Basalt, PolyStrata
 WebUI, any MCP client) against (a) local repo/docs and (b) offline Kiwix Wikipedia ZIMs.
 

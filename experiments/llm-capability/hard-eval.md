@@ -1,6 +1,6 @@
 # Hard eval (`bench_hard.py`) — spec and results
 
-Status: current, checked 2026-12-28 (v2.1 local suite; later D-021/D-025/D-026/D-027 scores and `bench_v3.py` live in `DECISIONS.md` and `PLAN.md`; v2 and v1 sections below are history)
+Status: current, checked 2026-12-29 (v2.1 local suite; later D-021..D-043 scores and `bench_v3.py` live in `DECISIONS.md` and `PLAN.md`; v2 and v1 sections below are history)
 
 Why: the 18-task `bench_cap.py` suite is at its ceiling (16–18/18 for most models), so it can't tell
 Gemma 4 12B IQ4_XS apart from Qwen4-35B-A3B IQ2_XXS. This suite is harder, scored in code (no LLM
@@ -43,7 +43,7 @@ files stay as the v2 baseline.
   facts; never invent facts from memory. If no match exists, say 'not found' without guessing. If multiple
   matches return, list them and ask which the user wants. If a tool returns a format error fixable from the
   user's message, retry with corrected arguments."
-- Self-test: 232 checks (expanded from 216 in `d28e857`).
+- Self-test: 234 checks (expanded from 216 in `d28e857` to 232, then +2 `ht_tool_absent` gold cases in `4370866`).
 
 ### v2.1 results (2026-12-14, overnight queue, downloads idle)
 Unattended queue (`.tmp/queue_v21.sh`, 23 runs, 00:37–03:07, all exit 0), files `out/v21_*.json`. Qwen4 =
