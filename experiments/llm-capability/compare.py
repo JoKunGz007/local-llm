@@ -37,6 +37,12 @@ HARD_DIFF_KEYS = (
     "driver_version",
 )
 
+PENALTY_META_KEYS = (
+    "presence_penalty",
+    "frequency_penalty",
+    "penalty_last_n",
+)
+
 SPEED_FLAG_KEYS = (
     "-m",
     "-ncmoe",
@@ -241,6 +247,12 @@ def compare_hard(
     for key in HARD_DIFF_KEYS:
         bv = bm.get(key, "<missing>")
         cv = cm.get(key, "<missing>")
+        if bv != cv:
+            confounders.append(f"metadata.{key}: {bv!r} -> {cv!r}")
+
+    for key in PENALTY_META_KEYS:
+        bv = bm.get(key)
+        cv = cm.get(key)
         if bv != cv:
             confounders.append(f"metadata.{key}: {bv!r} -> {cv!r}")
 
@@ -638,6 +650,30 @@ def run_self_test() -> int:
     check(len(h_res["pass_to_fail"]) == 1 and h_res["pass_to_fail"][0]["id"] == "hc_a", "hard pass_to_fail")
     check(len(h_res["fail_to_pass"]) == 1 and h_res["fail_to_pass"][0]["id"] == "hc_b", "hard fail_to_pass")
     check("SCORE & FLIPS:" in h_text, "hard format output")
+
+    # 1b. Penalty metadata confounder surfacing + legacy missing-key equivalence
+    legacy_pen = json.loads(json.dumps(base_hard))
+    default_pen = json.loads(json.dumps(base_hard))
+    default_pen["metadata"]["presence_penalty"] = None
+    default_pen["metadata"]["frequency_penalty"] = None
+    default_pen["metadata"]["penalty_last_n"] = None
+    pen_same = compare_hard(legacy_pen, default_pen)
+    check(
+        not any(".presence_penalty" in c for c in pen_same["confounders"]),
+        "missing penalty key vs None must not emit confounder",
+    )
+    check(
+        not any(".frequency_penalty" in c for c in pen_same["confounders"])
+        and not any(".penalty_last_n" in c for c in pen_same["confounders"]),
+        "missing penalty keys vs None must not emit confounders",
+    )
+    pen_diff = json.loads(json.dumps(base_hard))
+    pen_diff["metadata"]["presence_penalty"] = 0.4
+    pen_res = compare_hard(legacy_pen, pen_diff)
+    check(
+        any("metadata.presence_penalty: None -> 0.4" in c for c in pen_res["confounders"]),
+        "presence_penalty mismatch confounder",
+    )
 
     # 2. Speed mode synthetic test
     base_speed = {

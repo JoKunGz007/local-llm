@@ -12,6 +12,7 @@ Files:
 | `local_docs_mcp.py` | Stdlib-only Python 3.11+ MCP server over stdio (SQLite FTS5 BM25). |
 | `test_local_docs_mcp.py` | `unittest`/pytest-compatible unit + stdio JSON-RPC tests. |
 | `start-grounding-mcp.ps1` | PowerShell 5.1 launcher (`local` or `kiwix`, optional `-Bridge`). |
+| `polystrata-mcp-config.json` | Native `PolyStrata --mcp-config` wiring both `local-docs` and `wikipedia-offline` over stdio (no `supergateway`). |
 | `README.md` | This guide. |
 
 ## 1. Local docs grounding MCP (`local_docs_mcp.py`)
@@ -143,3 +144,15 @@ kiwix-serve --port 8080 D:\zims\*.zim
 Pair either MCP endpoint with a strict grounding prompt (`STRICT_GROUNDING_PROMPT` in
 `local_docs_mcp.py`, or the `--grounding-prompt` style text from `bench_v3.py`) so the model
 cites retrieved passages and says when a fact was not found.
+
+## 3. Native `PolyStrata` stdio integration (`--mcp-config`)
+
+`PolyStrata` (`serve.server`) natively launches and supervises stdio MCP servers without
+Node/`supergateway`. Pass [polystrata-mcp-config.json](polystrata-mcp-config.json) directly:
+
+```powershell
+.venv\polystrata\Scripts\python.exe -m serve.server --engine strata --config <model-cfg.json> --mcp-config d:\Projects\local-llm\tools\grounding-mcp\polystrata-mcp-config.json
+```
+
+Requests to `/v1/chat/completions` stay untouched unless they opt in with `"strata_mcp": true`
+(both `local-docs` and `wikipedia-offline` also appear in PolyStrata's WebUI Monitor tab).

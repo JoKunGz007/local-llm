@@ -19,6 +19,7 @@ import argparse
 import copy
 import json
 import math
+import os
 import random
 import subprocess
 import sys
@@ -108,6 +109,9 @@ def run_task(
     max_tokens: int,
     temperature: float = 0.0,
     seed: int = 42,
+    presence_penalty: float | None = None,
+    frequency_penalty: float | None = None,
+    penalty_last_n: int | None = None,
 ) -> dict[str, Any]:
     """Run one v3 task through post(payload) -> response and return a per-task record."""
     messages = copy.deepcopy(task["messages"])
@@ -118,6 +122,12 @@ def run_task(
         "seed": seed,
         "max_tokens": max_tokens,
     }
+    if presence_penalty is not None:
+        payload["presence_penalty"] = presence_penalty
+    if frequency_penalty is not None:
+        payload["frequency_penalty"] = frequency_penalty
+    if penalty_last_n is not None:
+        payload["penalty_last_n"] = penalty_last_n
     if task["kind"] == "tools":
         payload["tools"] = task["tools"]
     use = bench_hard.Usage()
@@ -699,6 +709,10 @@ def build_v3_parser() -> argparse.ArgumentParser:
     parser.add_argument("--temperature", type=float, default=0.0, help="Sampling temperature (default: 0.0).")
     parser.add_argument("--seed", type=int, default=42, help="Sampling seed (default: 42).")
     parser.add_argument("--seeds", default=None, help="Comma-separated seeds (e.g. 42,101,202) to run multiple seeds and emit a pass^k aggregate.")
+    parser.add_argument("--presence-penalty", type=float, default=None, help="Sampling presence_penalty in [-2.0, 2.0] (default: omit from request).")
+    parser.add_argument("--frequency-penalty", type=float, default=None, help="Sampling frequency_penalty in [-2.0, 2.0] (default: omit from request).")
+    parser.add_argument("--penalty-last-n", type=int, default=None, help="Sampling penalty_last_n (positive integer; default: omit from request).")
+    parser.add_argument("--resume", action="store_true", help="Reuse valid existing per-seed output JSON files and run only missing seeds.")
     parser.add_argument("--overwrite", action="store_true", help="Overwrite existing output JSON file(s).")
     parser.add_argument("--self-test", action="store_true", help="Run offline self-test on all 45 tasks + statistical helpers.")
     parser.add_argument("--aggregate", nargs="+", default=None, help="Aggregate saved v3 JSON files and print pass^k report.")
@@ -715,12 +729,32 @@ def _default_v3_out_name(model_stem: str, reasoning: str, budget: int | None, gr
     return base.replace("_hard_", "_v3_", 1) if "_hard_" in base else f"v3_{base}"
 
 
+def _atomic_write_json(path: Path, payload: Any) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    try:
+        tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_v3_parser()
     args, passed_dests = bench_cap.parse_with_passed_dests(parser, argv)
     if args.n_boot < 1:
         print("ERROR: --n-boot must be >= 1", file=sys.stderr)
         return 2
+    if args.resume and args.overwrite:
+        print("ERROR: --resume and --overwrite are mutually exclusive", file=sys.stderr)
+        return 2
+    if args.penalty_last_n is not None and args.penalty_last_n <= 0:
+        print("ERROR: --penalty-last-n must be > 0", file=sys.stderr)
+        return 2
+    for _flag, _val in (("--presence-penalty", args.presence_penalty), ("--frequency-penalty", args.frequency_penalty)):
+        if _val is not None and (not math.isfinite(_val) or _val < -2.0 or _val > 2.0):
+            print(f"ERROR: {_flag} must be a finite float in [-2.0, 2.0]", file=sys.stderr)
+            return 2
     if args.self_test:
         return self_test()
     if args.aggregate:
@@ -767,9 +801,6 @@ def main(argv: list[str] | None = None) -> int:
     model_label = args.model_name or (gguf_path.name if gguf_path else "external")
     model_stem = args.model_name or (gguf_path.stem if gguf_path else "external")
     base_url = args.base_url.rstrip("/") if args.base_url else f"http://127.0.0.1:{args.port}"
-    server_cmd: list[str] | str = bench_cap.build_server_cmd(args, gguf_path) if gguf_path is not None else f"external:{base_url}"
-    driver_version = bench_cap.get_driver_version()
-    send_cache_prompt_false = not external and not bench_cap.server_supports_flag(Path(args.server), "--no-cache-prompt")
 
     out_paths: list[Path] = []
     for sd in seed_list:
@@ -779,112 +810,225 @@ def main(argv: list[str] | None = None) -> int:
                 p = p.with_name(f"{p.stem}_s{sd}{p.suffix}")
         else:
             p = (bench_cap.DEFAULT_OUT_DIR / _default_v3_out_name(model_stem, args.reasoning, args.reasoning_budget, args.grounding_prompt, args.temperature, sd)).resolve()
-        if bench_hard.overwrite_blocked(p, args.overwrite):
+        if not args.resume and bench_hard.overwrite_blocked(p, args.overwrite):
             print(f"ERROR: {p} already exists; pass --overwrite or choose another --out", file=sys.stderr)
             return 2
         p.parent.mkdir(parents=True, exist_ok=True)
         out_paths.append(p)
 
-    def post(payload: dict[str, Any]) -> dict[str, Any]:
-        if send_cache_prompt_false:
-            payload = {**payload, "cache_prompt": False}
-        return bench_cap.post_chat(base_url, payload, timeout_s=REQUEST_TIMEOUT_S)
+    selected_ids = [t["id"] for t in tasks]
+    selected_cats = {t["id"]: t["category"] for t in tasks}
+    all_runs: list[list[dict[str, Any]] | None] = [None] * len(seed_list)
+    cached_idx: dict[int, list[dict[str, Any]]] = {}
+    if args.resume:
+        for idx, (sd, p) in enumerate(zip(seed_list, out_paths)):
+            if not p.exists():
+                continue
+            try:
+                data = json.loads(p.read_text(encoding="utf-8"))
+            except Exception as exc:  # noqa: BLE001
+                print(f"ERROR: --resume cannot parse {p}: {exc}", file=sys.stderr)
+                return 2
+            if not isinstance(data, dict) or not isinstance(data.get("results"), list):
+                print(f"ERROR: --resume: {p} is not a valid v3 output (missing 'results' list)", file=sys.stderr)
+                return 2
+            results = data["results"]
+            got_ids = [r.get("id") if isinstance(r, dict) else None for r in results]
+            if got_ids != selected_ids:
+                print(f"ERROR: --resume: {p} task IDs do not match the selected tasks", file=sys.stderr)
+                return 2
+            meta = data.get("metadata")
+            if not isinstance(meta, dict):
+                print(f"ERROR: --resume: {p} metadata is missing or not an object", file=sys.stderr)
+                return 2
+            if "eval_version" in meta and meta["eval_version"] != EVAL_VERSION:
+                print(f"ERROR: --resume: {p} eval_version {meta['eval_version']!r} != {EVAL_VERSION!r}", file=sys.stderr)
+                return 2
+            if "model_name" in meta and meta["model_name"] != model_label:
+                print(f"ERROR: --resume: {p} model_name {meta['model_name']!r} != {model_label!r}", file=sys.stderr)
+                return 2
+            if "max_tokens" in meta:
+                mt = meta["max_tokens"]
+                if isinstance(mt, bool) or mt != args.max_tokens:
+                    print(f"ERROR: --resume: {p} max_tokens {mt!r} != {args.max_tokens!r}", file=sys.stderr)
+                    return 2
+            temp_v = meta.get("temperature")
+            if "temperature" not in meta or isinstance(temp_v, bool) or not isinstance(temp_v, (int, float)) or temp_v != args.temperature:
+                print(f"ERROR: --resume: {p} temperature {temp_v!r} != {args.temperature!r}", file=sys.stderr)
+                return 2
+            seed_v = meta.get("seed")
+            if "seed" not in meta or isinstance(seed_v, bool) or not isinstance(seed_v, int) or seed_v != sd:
+                print(f"ERROR: --resume: {p} seed {seed_v!r} != {sd!r}", file=sys.stderr)
+                return 2
+            gp_v = meta.get("grounding_prompt", False)
+            if not isinstance(gp_v, bool) or gp_v != bool(args.grounding_prompt):
+                print(
+                    f"ERROR: --resume: {p} grounding_prompt {gp_v!r} != {bool(args.grounding_prompt)!r}",
+                    file=sys.stderr,
+                )
+                return 2
+            for _key, _want in (
+                ("presence_penalty", args.presence_penalty),
+                ("frequency_penalty", args.frequency_penalty),
+                ("penalty_last_n", args.penalty_last_n),
+            ):
+                _got = meta.get(_key)
+                if isinstance(_got, bool) or _got != _want:
+                    print(f"ERROR: --resume: {p} {_key} {_got!r} != {_want!r}", file=sys.stderr)
+                    return 2
+            for r in results:
+                if (
+                    not isinstance(r, dict)
+                    or "id" not in r
+                    or r.get("category") != selected_cats.get(r.get("id"))
+                    or not isinstance(r.get("passed"), bool)
+                    or isinstance(r.get("score"), bool)
+                    or not isinstance(r.get("score"), (int, float))
+                ):
+                    print(
+                        f"ERROR: --resume: {p} has an invalid result entry (need dict with matching id/category, bool passed, numeric score)",
+                        file=sys.stderr,
+                    )
+                    return 2
+            print(f"[resume] loaded existing {p}")
+            cached_idx[idx] = results
+            all_runs[idx] = results
 
     run_list = with_v3_grounding_prompt(tasks) if args.grounding_prompt else tasks
-    log_path = out_paths[0].with_suffix(".server.log")
-    proc: subprocess.Popen[str] | None = None
-    log_file = None
-    all_runs: list[list[dict[str, Any]]] = []
-    thai_cpt = en_cpt = None
+    pending = [i for i in range(len(seed_list)) if i not in cached_idx]
 
-    try:
-        if not external:
-            assert gguf_path is not None
-            proc, log_file = bench_cap.start_server(args, gguf_path, log_path)
-        bench_cap.wait_for_health(base_url, timeout_s=120.0, proc=proc)
-        thai_cpt, en_cpt = bench_cap.measure_tokenizer_efficiency(base_url)
+    if pending:
+        server_cmd: list[str] | str = bench_cap.build_server_cmd(args, gguf_path) if gguf_path is not None else f"external:{base_url}"
+        driver_version = bench_cap.get_driver_version()
+        send_cache_prompt_false = not external and not bench_cap.server_supports_flag(Path(args.server), "--no-cache-prompt")
 
-        for sd, out_path in zip(seed_list, out_paths):
-            t_start = time.monotonic()
-            results: list[dict[str, Any]] = []
-            for task in run_list:
-                rec = run_task(task, post, model_stem, max_tokens_for(task, args.max_tokens), args.temperature, sd)
-                results.append(rec)
-            total_wall = round(time.monotonic() - t_start, 2)
-            task_wall = round(sum(r["wall_s"] for r in results), 2)
-            speeds = [r["gen_tok_s"] for r in results if isinstance(r["gen_tok_s"], (int, float))]
-            mean_tok_s = round(sum(speeds) / len(speeds), 2) if speeds else None
-            summary = summarize_v3_results(results)
+        def post(payload: dict[str, Any]) -> dict[str, Any]:
+            if send_cache_prompt_false:
+                payload = {**payload, "cache_prompt": False}
+            return bench_cap.post_chat(base_url, payload, timeout_s=REQUEST_TIMEOUT_S)
 
-            payload_out = {
-                "metadata": {
-                    "eval_version": EVAL_VERSION,
-                    "suite_version": EVAL_VERSION,
-                    "grounding_prompt": bool(args.grounding_prompt),
-                    "grounding_prompt_categories": list(GROUNDING_CATEGORIES) if args.grounding_prompt else [],
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                    "model_path": str(gguf_path) if gguf_path else base_url,
-                    "model_name": model_label,
-                    "driver_version": driver_version,
-                    "server_cmd": server_cmd,
-                    **server_meta,
-                    "temperature": args.temperature,
-                    "seed": sd,
-                    "max_tokens": args.max_tokens,
-                    "max_tokens_by_category": {
-                        c: max(max_tokens_for(t, args.max_tokens) for t in run_list if t["category"] == c)
-                        for c in sorted({t["category"] for t in run_list})
+        log_path = out_paths[pending[0]].with_suffix(".server.log")
+        proc: subprocess.Popen[str] | None = None
+        log_file = None
+        thai_cpt = en_cpt = None
+
+        try:
+            if not external:
+                assert gguf_path is not None
+                proc, log_file = bench_cap.start_server(args, gguf_path, log_path)
+            bench_cap.wait_for_health(base_url, timeout_s=120.0, proc=proc)
+            thai_cpt, en_cpt = bench_cap.measure_tokenizer_efficiency(base_url)
+
+            for idx in pending:
+                sd = seed_list[idx]
+                out_path = out_paths[idx]
+                t_start = time.monotonic()
+                results: list[dict[str, Any]] = []
+                for task in run_list:
+                    rec = run_task(
+                        task,
+                        post,
+                        model_stem,
+                        max_tokens_for(task, args.max_tokens),
+                        args.temperature,
+                        sd,
+                        presence_penalty=args.presence_penalty,
+                        frequency_penalty=args.frequency_penalty,
+                        penalty_last_n=args.penalty_last_n,
+                    )
+                    results.append(rec)
+                total_wall = round(time.monotonic() - t_start, 2)
+                task_wall = round(sum(r["wall_s"] for r in results), 2)
+                speeds = [r["gen_tok_s"] for r in results if isinstance(r["gen_tok_s"], (int, float))]
+                mean_tok_s = round(sum(speeds) / len(speeds), 2) if speeds else None
+                summary = summarize_v3_results(results)
+
+                payload_out = {
+                    "metadata": {
+                        "eval_version": EVAL_VERSION,
+                        "suite_version": EVAL_VERSION,
+                        "grounding_prompt": bool(args.grounding_prompt),
+                        "grounding_prompt_categories": list(GROUNDING_CATEGORIES) if args.grounding_prompt else [],
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "model_path": str(gguf_path) if gguf_path else base_url,
+                        "model_name": model_label,
+                        "driver_version": driver_version,
+                        "server_cmd": server_cmd,
+                        **server_meta,
+                        "temperature": args.temperature,
+                        "seed": sd,
+                        "presence_penalty": args.presence_penalty,
+                        "frequency_penalty": args.frequency_penalty,
+                        "penalty_last_n": args.penalty_last_n,
+                        "max_tokens": args.max_tokens,
+                        "max_tokens_by_category": {
+                            c: max(max_tokens_for(t, args.max_tokens) for t in run_list if t["category"] == c)
+                            for c in sorted({t["category"] for t in run_list})
+                        },
+                        "only": args.only,
+                        "thai_chars_per_token": thai_cpt,
+                        "en_chars_per_token": en_cpt,
+                        "total_wall_s": total_wall,
+                        "task_wall_s": task_wall,
+                        "mean_gen_tok_s": mean_tok_s,
+                        **summary,
                     },
-                    "only": args.only,
-                    "thai_chars_per_token": thai_cpt,
-                    "en_chars_per_token": en_cpt,
-                    "total_wall_s": total_wall,
-                    "task_wall_s": task_wall,
-                    "mean_gen_tok_s": mean_tok_s,
-                    **summary,
-                },
-                "results": results,
-            }
-            out_path.write_text(json.dumps(payload_out, indent=2, ensure_ascii=False), encoding="utf-8")
-            all_runs.append(results)
+                    "results": results,
+                }
+                _atomic_write_json(out_path, payload_out)
+                all_runs[idx] = results
 
-            print(
-                f"Model: `{model_label}` | seed={sd} | t={args.temperature} | "
-                f"score={summary['passed']}/{summary['total']} ({summary['pass_rate']*100:.1f}%) | "
-                f"macro={summary['macro_pass_rate']*100:.1f}% | mean_gen={mean_tok_s} tok/s | "
-                f"turns/solved={summary['turns_per_solved']} | toks/solved={summary['completion_tokens_per_solved']} | "
-                f"trunc={summary['truncated_count']} | wall={task_wall:.1f}s"
-            )
-            print(f"Saved: {out_path}\n")
-            print("| Category | Passed | Total | Pass % | Turns/Solved | Toks/Solved | Trunc | Wall s |")
-            print("|---|---:|---:|---:|---:|---:|---:|---:|")
-            for cat, c in summary["categories"].items():
                 print(
-                    f"| {cat} | {c['passed']} | {c['total']} | {c['pass_rate']*100:.1f}% | "
-                    f"{c['turns_per_solved']} | {c['completion_tokens_per_solved']} | {c['truncated']} | {c['wall_s']:.1f} |"
+                    f"Model: `{model_label}` | seed={sd} | t={args.temperature} | "
+                    f"score={summary['passed']}/{summary['total']} ({summary['pass_rate']*100:.1f}%) | "
+                    f"macro={summary['macro_pass_rate']*100:.1f}% | mean_gen={mean_tok_s} tok/s | "
+                    f"turns/solved={summary['turns_per_solved']} | toks/solved={summary['completion_tokens_per_solved']} | "
+                    f"trunc={summary['truncated_count']} | wall={task_wall:.1f}s"
                 )
-            print()
-            print("| Subcategory | Passed | Total | Pass % | Turns/Solved | Trunc |")
-            print("|---|---:|---:|---:|---:|---:|")
-            for sk, c in summary["subcategories"].items():
-                print(f"| {sk} | {c['passed']} | {c['total']} | {c['pass_rate']*100:.1f}% | {c['turns_per_solved']} | {c['truncated']} |")
-            print()
-    finally:
-        if proc is not None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait(timeout=5)
-        if log_file is not None:
-            log_file.close()
+                print(f"Saved: {out_path}\n")
+                print("| Category | Passed | Total | Pass % | Turns/Solved | Toks/Solved | Trunc | Wall s |")
+                print("|---|---:|---:|---:|---:|---:|---:|---:|")
+                for cat, c in summary["categories"].items():
+                    print(
+                        f"| {cat} | {c['passed']} | {c['total']} | {c['pass_rate']*100:.1f}% | "
+                        f"{c['turns_per_solved']} | {c['completion_tokens_per_solved']} | {c['truncated']} | {c['wall_s']:.1f} |"
+                    )
+                print()
+                print("| Subcategory | Passed | Total | Pass % | Turns/Solved | Trunc |")
+                print("|---|---:|---:|---:|---:|---:|")
+                for sk, c in summary["subcategories"].items():
+                    print(f"| {sk} | {c['passed']} | {c['total']} | {c['pass_rate']*100:.1f}% | {c['turns_per_solved']} | {c['truncated']} |")
+                print()
+        finally:
+            if proc is not None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5)
+            if log_file is not None:
+                log_file.close()
 
-    if len(all_runs) > 1:
-        agg = compute_pass_pow_k(all_runs)
-        agg_path = out_paths[0].with_name(f"{out_paths[0].stem}_agg{len(all_runs)}.json")
-        agg_path.write_text(json.dumps({"metadata": {"eval_version": EVAL_VERSION, "model_name": model_label, "seeds": seed_list, "temperature": args.temperature}, "aggregate": agg}, indent=2, ensure_ascii=False), encoding="utf-8")
-        print(f"Aggregate pass^{len(all_runs)}: {agg['pass_pow_k_count']}/{agg['n_tasks']} ({agg['pass_pow_k_rate']*100:.1f}%) | saved: {agg_path}")
+    if len(all_runs) > 1 and all(r is not None for r in all_runs):
+        runs_filled = [r for r in all_runs if r is not None]
+        agg = compute_pass_pow_k(runs_filled)
+        agg_path = out_paths[0].with_name(f"{out_paths[0].stem}_agg{len(runs_filled)}.json")
+        agg_payload = {
+            "metadata": {
+                "eval_version": EVAL_VERSION,
+                "model_name": model_label,
+                "seeds": seed_list,
+                "temperature": args.temperature,
+                "grounding_prompt": bool(args.grounding_prompt),
+                "presence_penalty": args.presence_penalty,
+                "frequency_penalty": args.frequency_penalty,
+                "penalty_last_n": args.penalty_last_n,
+            },
+            "aggregate": agg,
+        }
+        _atomic_write_json(agg_path, agg_payload)
+        print(f"Aggregate pass^{len(runs_filled)}: {agg['pass_pow_k_count']}/{agg['n_tasks']} ({agg['pass_pow_k_rate']*100:.1f}%) | saved: {agg_path}")
 
     return 0
 
