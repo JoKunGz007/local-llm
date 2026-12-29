@@ -31,35 +31,55 @@ class TestSynthGen(unittest.TestCase):
         self.assertTrue(callable(synth_gen._load_native_libs))
         self.assertTrue(callable(synth_gen.render_crop))
         self.assertTrue(callable(synth_gen.render_chevron_crop))
+        self.assertTrue(callable(synth_gen.plan_text_params))
+        self.assertTrue(callable(synth_gen.plan_chevron_params))
+        self.assertTrue(callable(synth_gen.compute_ink_crop_geometry))
 
-    def test_plan_text_params_letter_spacing_invariant(self):
-        multiword_ls = 0
-        thai_ls = 0
-        ascii_single_ls = 0
-        for i in range(500):
-            cat = i % 6
-            rng = random.Random(1000 + i)
-            txt = synth_gen.gen_string(rng, cat)
-            params = synth_gen.plan_text_params(rng, cat, txt)
-            self.assertGreaterEqual(params["ls_pango"], 0.0)
-            self.assertGreaterEqual(params["font_pt"], 17.0)
-            self.assertLessEqual(params["font_pt"], 29.0)
-            if " " in txt and params["ls_pango"] > 0:
-                multiword_ls += 1
-            if not synth_gen.is_pure_ascii(txt) and params["ls_pango"] > 0:
-                thai_ls += 1
-            if (
-                txt
-                and " " not in txt
-                and synth_gen.is_pure_ascii(txt)
-                and params["ls_pango"] > 0
-            ):
-                ascii_single_ls += 1
-        self.assertEqual(multiword_ls, 0)
-        self.assertEqual(thai_ls, 0)
-        self.assertGreater(ascii_single_ls, 0)
+    def test_fmt_money_no_three_decimal_digits(self):
+        rng = random.Random(1234)
+        pattern = re.compile(r"^(?:\d{1,3}(?:,\d{3})*|\d+)\.\d{2}$")
+        for _ in range(500):
+            val = synth_gen.fmt_money(rng)
+            self.assertNotRegex(val, r"0\.00[1-9]")
+            self.assertRegex(val, pattern)
+        self.assertEqual(synth_gen.fmt_money(rng, zero_bias=1.0), "0.00")
 
-    def test_gen_string_covers_seven_header_and_net_units(self):
+    def test_cat0_emits_literal_00n_tax_flags(self):
+        rng = random.Random(4242)
+        exact = 0
+        flags = set()
+        bad = 0
+        for _ in range(2000):
+            s = synth_gen.gen_string(rng, 0)
+            if s == "0.00N":
+                exact += 1
+            if re.search(r"0\.00[1-9]", s):
+                bad += 1
+            for flag in ("0.00T", "0.00B"):
+                if flag in s:
+                    flags.add(flag)
+        self.assertGreaterEqual(exact, 100)
+        self.assertTrue("0.00T" in flags or "0.00B" in flags)
+        self.assertEqual(bad, 0)
+
+    def test_v4_2_pools_and_fonts_restored(self):
+        self.assertEqual(synth_gen.CAT_WEIGHTS, (22, 20, 22, 13, 16, 10))
+        self.assertEqual(len(synth_gen.FONTS), 18)
+        self.assertEqual(len(synth_gen.MONO_FONTS), 5)
+        self.assertEqual(len(synth_gen.THAI_ITEMS), 86)
+        self.assertEqual(len(synth_gen.THAI_MODS), 24)
+        self.assertEqual(len(synth_gen.THAI_PLACES), 32)
+        self.assertEqual(len(synth_gen.ENG_WORDS_N), 88)
+        self.assertEqual(len(synth_gen.PAYMENT_PHRASES), 91)
+        self.assertEqual(len(synth_gen.BANK_SLIP_LABELS), 42)
+        self.assertEqual(len(synth_gen.THAI_SARA_E_CONTRAST), 50)
+        self.assertEqual(len(synth_gen.THAI_UU_VS_U_CONTRAST), 50)
+        self.assertEqual(len(synth_gen.THAI_TALL_MARKS), 41)
+        self.assertIn("Leelawadee UI", synth_gen.FONT_POOL)
+        self.assertIn("Tahoma", synth_gen.FONT_POOL)
+        self.assertIn("Consolas", synth_gen.MONO_POOL)
+        self.assertIn("Courier New", synth_gen.MONO_POOL)
+
         rng = random.Random(20261242)
         found_seven = False
         for _ in range(300):
@@ -68,52 +88,216 @@ class TestSynthGen(unittest.TestCase):
                 break
         self.assertTrue(found_seven)
 
-        rng = random.Random(20261243)
-        found_net = False
-        for _ in range(400):
+        rng = random.Random(20261242)
+        seen_net = False
+        seen_true = False
+        for _ in range(2000):
             txt = synth_gen.gen_string(rng, 2)
-            if re.fullmatch(r"ยอดสุทธิ \d+ ชิ้น(?: \d+\.\d{2})?", txt):
-                found_net = True
+            if re.fullmatch(r"ยอดสุทธิ \d+ ชิ้น(?: [\d,]+\.\d{2})?", txt):
+                seen_net = True
+            if txt == "ทรูวอลเล็ท7App":
+                seen_true = True
+            if seen_net and seen_true:
                 break
-        self.assertTrue(found_net)
+        self.assertTrue(seen_net)
+        self.assertTrue(seen_true)
 
-        rng = random.Random(20261244)
+    def test_plan_text_params_invariants(self):
+        rng = random.Random(555)
+        always_zero = [
+            (0, "Order details"),
+            (1, "Order details"),
+            (3, "a b"),
+            (4, "x y"),
+            (5, "x y"),
+            (0, "สาขา"),
+            (1, "สาขา"),
+            (2, "ทรู"),
+            (3, "ที่"),
+            (4, "วันที่"),
+            (5, "ที่"),
+            (2, "12.50"),
+            (2, "7-Eleven"),
+            (3, "7-Eleven"),
+            (4, "7-Eleven"),
+            (5, "7-Eleven"),
+        ]
+        for cat, txt in always_zero:
+            for _ in range(20):
+                params = synth_gen.plan_text_params(rng, cat, txt)
+                self.assertEqual(params["ls_pango"], 0, (cat, txt))
+
+        ls_pos = 0
+        for _ in range(200):
+            if synth_gen.plan_text_params(rng, 0, "12.50")["ls_pango"] > 0:
+                ls_pos += 1
+        self.assertGreater(ls_pos, 0)
+        ls_pos = 0
         for _ in range(300):
-            val = synth_gen.fmt_money(rng)
-            self.assertRegex(val, r"^(?:0\.00\d|\d+\.\d{2})$")
-        for _ in range(50):
-            self.assertRegex(synth_gen.fmt_money(rng, zero_bias=1.0), r"^0\.00\d$")
-        seen_zero_line = False
+            if synth_gen.plan_text_params(rng, 1, "Coupon")["ls_pango"] > 0:
+                ls_pos += 1
+        self.assertGreater(ls_pos, 0)
+
+        rng2 = random.Random(888)
+        zero_count = 0
         for _ in range(400):
-            if re.search(r"0\.00\d", synth_gen.gen_string(rng, 0)):
-                seen_zero_line = True
-                break
-        self.assertTrue(seen_zero_line)
+            params = synth_gen.plan_text_params(rng2, 1, "7-Eleven")
+            if params["ls_pango"] == 0:
+                zero_count += 1
+            self.assertGreaterEqual(params["x_scale"], 0.78)
+            self.assertLessEqual(params["x_scale"], 1.24)
+        frac_zero = zero_count / 400
+        self.assertGreaterEqual(frac_zero, 0.55)
+        self.assertLessEqual(frac_zero, 0.90)
+
+        for i in range(300):
+            cat = i % 6
+            params = synth_gen.plan_text_params(rng, cat, "Order details")
+            pad = params["pad"]
+            self.assertIsInstance(pad, tuple)
+            self.assertEqual(len(pad), 4)
+            for v in pad:
+                self.assertIsInstance(v, int)
+            top, bot, left, right = pad
+            self.assertGreaterEqual(top, 2)
+            self.assertLessEqual(top, 6)
+            self.assertGreaterEqual(bot, 0)
+            self.assertLessEqual(bot, 4)
+            self.assertGreaterEqual(left, 1)
+            self.assertLessEqual(left, 5)
+            self.assertGreaterEqual(right, 1)
+            self.assertLessEqual(right, 5)
+            self.assertIsInstance(params["font_pt"], int)
+            self.assertGreaterEqual(params["font_pt"], 17)
+            self.assertLessEqual(params["font_pt"], 29)
+            for key in ("fg", "bg"):
+                self.assertEqual(len(params[key]), 3)
+                for c in params[key]:
+                    self.assertGreaterEqual(c, 0)
+                    self.assertLessEqual(c, 255)
+
+    def test_compute_ink_crop_geometry_tight_ink(self):
+        geom = synth_gen.compute_ink_crop_geometry(
+            2, 14, 80, 18, 0, 0, 84, 46, 1.0, (3, 2, 2, 2)
+        )
+        self.assertEqual(geom["crop_h"], 21)
+        self.assertEqual(geom["dst_h"], 26)
+        self.assertEqual(geom["crop_w"], 83)
+        self.assertLess(geom["dst_h"], 46)
+
+        scaled = synth_gen.compute_ink_crop_geometry(
+            2, 14, 80, 18, 0, 0, 84, 46, 1.25, (3, 2, 2, 2)
+        )
+        self.assertEqual(scaled["crop_w"], geom["crop_w"])
+        self.assertEqual(scaled["dst_w"], int(round(geom["crop_w"] * 1.25)) + 4)
+        self.assertEqual(scaled["dst_h"], geom["dst_h"])
+
+    def test_pick_colors_covers_modes(self):
+        rng = random.Random(31337)
+        light = tint = colored = dark = 0
+        colored_palette = {
+            (15, 130, 65),
+            (195, 35, 35),
+            (25, 90, 180),
+            (78, 42, 132),
+            (80, 80, 85),
+        }
+        tint_palette = {
+            (235, 245, 238),
+            (234, 242, 252),
+            (242, 244, 247),
+            (252, 248, 234),
+            (246, 240, 250),
+        }
+        for _ in range(500):
+            fg, bg = synth_gen.pick_colors(rng)
+            self.assertEqual(len(fg), 3)
+            self.assertEqual(len(bg), 3)
+            for c in (*fg, *bg):
+                self.assertIsInstance(c, int)
+                self.assertGreaterEqual(c, 0)
+                self.assertLessEqual(c, 255)
+            if bg in tint_palette:
+                tint += 1
+            elif fg in colored_palette:
+                colored += 1
+            elif bg[0] <= 45 and fg[0] >= 220:
+                dark += 1
+            elif fg[0] == fg[1] == fg[2] and bg[0] >= 238:
+                light += 1
+        self.assertGreater(light, 0)
+        self.assertGreater(tint, 0)
+        self.assertGreater(colored, 0)
+        self.assertGreater(dark, 0)
 
     def test_plan_chevron_params(self):
         rng = random.Random(777)
         chars = set()
         modes = set()
-        for _ in range(200):
+        for _ in range(400):
             spec = synth_gen.plan_chevron_params(rng)
             chars.add(spec["char"])
             modes.add(spec["mode"])
             self.assertIn(spec["char"], ("<", ">"))
             self.assertEqual(spec["text"], spec["char"])
+            for rgb in (spec["fg"], spec["bg"]):
+                self.assertEqual(len(rgb), 3)
+                for c in rgb:
+                    self.assertIsInstance(c, int)
+                    self.assertGreaterEqual(c, 0)
+                    self.assertLessEqual(c, 255)
             if spec["mode"] == "drawn":
                 self.assertGreaterEqual(spec["dst_h"], 36)
                 self.assertLessEqual(spec["dst_h"], 68)
-                self.assertEqual(spec["dst_w"], max(24, round(spec["dst_h"] * spec["ar"])))
+                self.assertEqual(spec["dst_w"], max(24, int(round(spec["dst_h"] * spec["ar"]))))
                 ratio = spec["dst_w"] / spec["dst_h"]
                 self.assertGreaterEqual(ratio, 0.68)
                 self.assertLessEqual(ratio, 1.15)
+                self.assertGreater(spec["chev_h"], 0)
+                self.assertGreater(spec["chev_w"], 0)
+                self.assertGreater(spec["stroke_w"], 0)
+                self.assertIn(spec["cap"], (0, 1, 2))
+                self.assertIn(spec["join"], (0, 1))
                 for key in ("chev_h", "chev_w", "cx", "cy", "stroke_w", "cap", "join"):
                     self.assertIn(key, spec)
             else:
                 self.assertEqual(spec["mode"], "font")
-                self.assertIn("font", spec)
+                self.assertIn(spec["font"], synth_gen.FONT_POOL)
+                self.assertIsInstance(spec["font_pt"], int)
+                self.assertGreaterEqual(spec["font_pt"], 20)
+                self.assertLessEqual(spec["font_pt"], 34)
+                self.assertGreaterEqual(spec["x_scale"], 0.85)
+                self.assertLessEqual(spec["x_scale"], 1.20)
+                self.assertEqual(spec["ls_pango"], 0)
+                pad = spec["pad"]
+                self.assertIsInstance(pad, tuple)
+                self.assertEqual(len(pad), 4)
+                for v in pad:
+                    self.assertIsInstance(v, int)
+                self.assertGreaterEqual(pad[0], 4)
+                self.assertLessEqual(pad[0], 12)
+                self.assertGreaterEqual(pad[1], 4)
+                self.assertLessEqual(pad[1], 12)
+                self.assertGreaterEqual(pad[2], 6)
+                self.assertLessEqual(pad[2], 14)
+                self.assertGreaterEqual(pad[3], 6)
+                self.assertLessEqual(pad[3], 14)
         self.assertEqual(chars, {"<", ">"})
         self.assertEqual(modes, {"drawn", "font"})
+
+    def test_plan_split_tasks_and_cli_fail_closed(self):
+        allowed = set("0123456789.N-Eleven ")
+        tasks = synth_gen._plan_split_tasks(Path("out"), "train", 12, 2, 20261242, allowed)
+        self.assertEqual(sum(1 for t in tasks if t[0] == "chev"), 2)
+        for t in tasks:
+            if t[0] == "text":
+                self.assertLessEqual(len(t[2]), 25)
+                self.assertTrue(all(ch in allowed for ch in t[2]))
+        with self.assertRaises(ValueError):
+            synth_gen._plan_split_tasks(Path("out"), "train", 5, 6, 1, None)
+        with self.assertRaises(SystemExit) as ctx:
+            synth_gen.main(["--dict", "nonexistent_dict_file_xyz.txt", "--train", "1", "--val", "0", "--chev-train", "0", "--chev-val", "0"])
+        self.assertNotEqual(ctx.exception.code, 0)
 
 
 class TestDiagOcr(unittest.TestCase):
