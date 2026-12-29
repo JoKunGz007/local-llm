@@ -16,143 +16,18 @@ How capable is this laptop for running local LLMs — first the **hardware ceili
   - Primary: CUDA 12.4 (`llama-b13099-bin-win-cuda-12.4-x64.zip`, 359.5 MB + `cudart-llama-bin-win-cuda-12.4-x64.zip`, 373.3 MB).
   - Fallback: Vulkan (`llama-b13099-bin-win-vulkan-x64.zip`, 36.9 MB) if CUDA 12.4 fails on driver `546.92`.
 
-## Phase 1 — Hardware ceiling (speed, VRAM, context, offload cliff)
-Measure a `Q4_K_M` size ladder (`models/gguf/`):
-1. `unsloth/Qwen3.5-4B-GGUF` → `Qwen3.5-4B-Q4_K_M.gguf` (2.55 GB) — fast baseline, fits comfortably in VRAM with long context.
-2. `unsloth/Qwen3.5-9B-GGUF` → `Qwen3.5-9B-Q4_K_M.gguf` (5.29 GB) — 8 GB VRAM sweet-spot candidate.
-3. `unsloth/Qwen3-14B-GGUF` → `Qwen3-14B-Q4_K_M.gguf` (8.38 GB) — exceeds 8 GB VRAM; measures the partial CPU-offload cliff.
-
-Measurements via `bench_hw.py` (`llama-bench.exe` + `nvidia-smi` polling):
-- Prompt eval (`pp512`, `pp2048`) and token generation (`tg128`) tok/s, 3 runs each.
-- Context-depth scaling (`-d 0,2048,4096,8192`) with Flash Attention (`-fa 1`).
-- Baseline and peak VRAM (MiB) via `nvidia-smi`.
-- Partial-offload `-ngl` sweep on 14B (and 9B if tight at 8K context).
-
-## Phase 2 — Capability suite (models that clear Phase 1 at usable speed)
-Run a repeatable, scripted prompt suite against local `llama-server` (`/v1/chat/completions`, temperature 0) covering:
-1. **Coding & debugging** (Python/TS fixes, explaining bugs, writing small functions).
-2. **Structured JSON & tool calling** (strict schema adherence, function-call selection/arguments).
-3. **General chat & reasoning** (instruction following, multi-step logic, concise summarization).
-4. **Thai & Thai-English mixed** (comprehension, natural phrasing, mixed Thai/English prompts).
-
-Optional Phase 2 candidates once Phase 1 settles the VRAM/speed budget:
-- `unsloth/gemma-4-E4B-it-GGUF` → `gemma-4-E4B-it-Q4_K_M.gguf` (4.64 GB).
-- A Typhoon 8B Thai-tuned GGUF (SCB 10X).
-
-## Phase 1 results
-### `Qwen3.5-4B-Q4_K_M.gguf` (2.55 GB, `-ngl 99`, `-fa 1`, 2026-12-09)
-- **VRAM (`nvidia-smi`):** baseline `1,370 MiB`, peak `4,976 MiB` (`+3,606 MiB` delta); elapsed `37.5 s`.
-- **Throughput (`llama-bench.exe`, 3 runs each):**
-
-| Depth | `pp512` (tok/s) | `pp2048` (tok/s) | `tg128` (tok/s) |
-|---:|---:|---:|---:|
-| 0 | 3675.07 ± 128.51 | 3725.14 ± 19.45 | 98.11 ± 0.31 |
-| 2048 | 3724.65 ± 49.60 | 3604.16 ± 15.74 | 95.79 ± 0.29 |
-| 4096 | 3537.87 ± 27.85 | 3542.74 ± 99.27 | 94.86 ± 1.39 |
-| 8192 | 3290.21 ± 95.05 | 3313.74 ± 3.40 | 93.43 ± 0.90 |
-
-### `Qwen3.5-4B-Q4_K_M.gguf` with `q8_0` KV cache (`-ctk q8_0 -ctv q8_0`, `-ngl 99`, `-fa 1`, 2026-12-10)
-- **VRAM (`nvidia-smi`):** baseline `1,286 MiB`, peak `5,319 MiB` (`+4,033 MiB` delta); elapsed `56.6 s`.
-- **Throughput (`llama-bench.exe`, 3 runs each):**
-
-| Depth | `pp512` (tok/s) | `pp2048` (tok/s) | `tg128` (tok/s) |
-|---:|---:|---:|---:|
-| 0 | 3774.65 ± 57.83 | 3680.71 ± 39.66 | 95.70 ± 0.55 |
-| 8192 | 3256.74 ± 92.66 | 3180.10 ± 25.31 | 88.55 ± 0.13 |
-| 16384 | 2794.47 ± 49.90 | 2812.48 ± 33.54 | 81.52 ± 0.75 |
-| 32768 | 2309.85 ± 84.71 | 2237.01 ± 46.51 | 69.21 ± 0.11 |
-
-### `Qwen3.5-9B-UD-Q4_K_XL.gguf` (5.56 GB, `-ngl 99`, `-fa 1`, 2026-12-10)
-- **VRAM (`nvidia-smi`):** baseline `1,672 MiB`, peak `7,910 MiB` (`+6,238 MiB` delta); elapsed `64.5 s`.
-- **Throughput (`llama-bench.exe`, 3 runs each):**
-
-| Depth | `pp512` (tok/s) | `pp2048` (tok/s) | `tg128` (tok/s) |
-|---:|---:|---:|---:|
-| 0 | 2203.62 ± 63.89 | 2202.25 ± 22.73 | 60.48 ± 0.89 |
-| 2048 | 2116.97 ± 6.42 | 2059.10 ± 19.35 | 58.42 ± 0.48 |
-| 4096 | 2079.41 ± 46.11 | 2063.45 ± 12.80 | 58.21 ± 0.46 |
-| 8192 | 1969.34 ± 44.92 | 1848.85 ± 14.04 | 55.63 ± 4.30 |
-
-### `Qwen3.5-9B-UD-Q4_K_XL.gguf` with `q8_0` KV cache (`-ctk q8_0 -ctv q8_0`, `-ngl 99`, `-fa 1`, 2026-12-10)
-- **VRAM (`nvidia-smi`):** baseline `1,521 MiB`, peak `7,837 MiB` (`+6,316 MiB` delta); elapsed `96.7 s`.
-- **Throughput (`llama-bench.exe`, 3 runs each):**
-
-| Depth | `pp512` (tok/s) | `pp2048` (tok/s) | `tg128` (tok/s) |
-|---:|---:|---:|---:|
-| 0 | 2122.17 ± 34.83 | 2097.66 ± 29.28 | 57.43 ± 0.36 |
-| 8192 | 1972.15 ± 12.57 | 1927.71 ± 46.77 | 54.03 ± 0.25 |
-| 16384 | 1799.08 ± 103.68 | 1830.21 ± 39.89 | 54.02 ± 0.59 |
-| 32768 | 1370.70 ± 5.85 | 1392.95 ± 19.90 | 43.08 ± 3.50 |
-
-### CPU-offload cliff (`Qwen3.5-9B-UD-Q4_K_XL.gguf`, `q8_0` KV cache, `-fa 1`, 2026-12-10)
-
-| `-ngl` | Peak VRAM (MiB) | `pp512` @ 0 | `tg128` @ 0 | `pp512` @ 4096 / 8192 | `tg128` @ 4096 / 8192 |
-|---:|---:|---:|---:|---:|---:|
-| `99` (all GPU) | 7,837 | 2122.17 ± 34.83 | 57.43 ± 0.36 | 1972.15 ± 12.57 (8192) | 54.03 ± 0.25 (8192) |
-| `28` (partial CPU) | 6,661 | 1569.74 ± 12.26 | 27.46 ± 1.65 | 1584.22 ± 35.52 (4096) | 27.20 ± 0.91 (4096) |
-| `24` (more CPU) | 6,158 | 1317.21 ± 72.38 | 18.08 ± 0.35 | 1369.54 ± 64.72 (4096) | 17.76 ± 0.21 (4096) |
-
-### `gemma-4-12b-it-IQ4_XS.gguf` with `q8_0` KV cache (`-ctk q8_0 -ctv q8_0`, `-ngl 99`, `-fa 1`, 2026-12-10)
-- **VRAM (`nvidia-smi`):** baseline `1,186 MiB`, peak `7,895 MiB` (`+6,709 MiB` delta); elapsed `95.2 s`. Fits all layers in 8 GB VRAM up to `8192` depth cleanly; in `llama-server` (`n_slots = 4` default), `--ctx 16384` fits (`7,886 MiB` VRAM), whereas `--ctx 32768` spills into WDDM shared system RAM (`7,916 MiB` VRAM, dropping to `75 tok/s` pp / `11.8 tok/s` tg).
-- **Throughput (`llama-bench.exe`, 3 runs each):**
-
-| Depth | `pp512` (tok/s) | `pp2048` (tok/s) | `tg128` (tok/s) |
-|---:|---:|---:|---:|
-| 0 | 939.79 ± 10.69 | 558.61 ± 9.61 | 46.98 ± 0.29 |
-| 4096 | 205.16 ± 1.31 | 1025.95 ± 9.49 | 44.30 ± 0.41 |
-| 8192 | 823.07 ± 5.30 | 785.94 ± 6.05 | 42.85 ± 0.15 |
-
-### Needle-in-a-Haystack (`bench_niah.py`, `q8_0` KV cache, `reasoning=off`, 2026-12-10)
-9 probes per model (`10%`, `50%`, `90%` depth across 3 target lengths):
-
-| Model | Ctx / Lengths | Low | Mid | High | Score | `pp` @ Max (tok/s) | Total wall (s) |
-|---|---|---:|---:|---:|---:|---:|---:|
-| `Qwen3.5-4B-Q4_K_M` | `32K` (`8K / 16K / 31.5K`) | 3/3 | 3/3 | 3/3 | **9/9** | 2,801–2,862 | 61.9 |
-| `Qwen3.5-9B-UD-Q4_K_XL` | `32K` (`8K / 16K / 31.5K`) | 3/3 | 3/3 | 3/3 | **9/9** | 1,833–1,841 | 96.9 |
-| `Qwen3.5-9B-UD-Q4_K_XL` (`-np 1`) | `48K` (`16K / 32K / 47.5K`) | 3/3 | 3/3 | 3/3 | **9/9** | 1,736–1,748 | 170.2 |
-| `Qwen3.5-9B-UD-Q4_K_XL` (`-np 1`) | `64K` (`32K / 48K / 63.5K`) | 3/3 | 3/3 | 3/3 | **9/9** | 1,625–1,629 | 266.6 |
-| `gemma-4-12b-it-IQ4_XS` (`np=4` default) | `16K` (`4K / 8K / 15.5K`) | 3/3 | 3/3 | 3/3 | **9/9** | 139.9–153.7 | 426.6 |
-| `gemma-4-12b-it-IQ4_XS` (`-np 1`) | `32K` (`8K / 16K / 31.5K`) | 3/3 | 3/3 | 3/3 | **9/9** | 562.1–563.1 | 264.4 |
-
-Note on `Qwen3.5-9B-UD-Q4_K_XL`: with single-slot `-np 1` (`q8_0` KV), `64K` (`--ctx 65536`) fits without WDDM spill (`1,825–1,859 tok/s` pp @ `32K`, `1,625–1,629 tok/s` pp @ `63.5K`, `33.8–50.5 tok/s` tg).
-Note on `gemma-4-12b-it-IQ4_XS`: with default `n_slots = 4`, `--ctx 32768` spilled into WDDM shared RAM (`75 tok/s` pp, `11.8 tok/s` tg, timing out at `16K`). Passing `-np 1` (single slot) keeps `32K` fast (`991.6–1059.5 tok/s` pp @ `8K`, `562.1–563.1 tok/s` pp @ `31.5K`, `33.5–38.4 tok/s` tg).
-
-### `llama-perplexity` KV-cache check (`wikitext-2-test.txt`, `-c 512 --chunks 32`, `-fa on`, 2026-12-10)
-Note: raw WikiText-2 PPL is **not comparable across Qwen3.5 vs Gemma 4** (different vocabularies/tokenizers and instruction-tuned formatting); use PPL strictly to compare `f16` vs `q8_0` KV cache within each model.
-
-| Model | KV Cache | PPL (`± stderr`) | Wall (s) |
-|---|---|---:|---:|
-| `Qwen3.5-4B-Q4_K_M` | `f16` | `8.2396 ± 0.24316` | 10.9 |
-| `Qwen3.5-4B-Q4_K_M` | `q8_0` | `8.2364 ± 0.24307` | 10.2 |
-| `Qwen3.5-9B-UD-Q4_K_XL` | `f16` | `7.0594 ± 0.19794` | 16.7 |
-| `Qwen3.5-9B-UD-Q4_K_XL` | `q8_0` | `7.0591 ± 0.19787` | 15.4 |
-| `gemma-4-12b-it-IQ4_XS` | `f16` | `288.1467 ± 17.73228` | 29.1 |
-| `gemma-4-12b-it-IQ4_XS` | `q8_0` | `287.2213 ± 17.69183` | 27.8 |
-
-## Phase 2 results (`bench_cap.py` v2, 18 tasks, `ctx=8192`, `q8_0` KV cache, 2026-12-10)
-Tokenizer efficiency (`chars/token`): `Qwen3.5` `th=4.367, en=5.942`; `Gemma 4` `th=3.111, en=5.874` (`Qwen3.5` is ~40% more token-dense on Thai).
-
-| Model | Reasoning | Coding | JSON & Tools | Reasoning | Thai | Total | Avg Gen (tok/s) | Wall (s) |
-|---|---|---:|---:|---:|---:|---:|---:|---:|
-| `Qwen3.5-4B-Q4_K_M` | `off` | 3/5 | 4/5 | 4/4 | 3/4 | **14/18** | 90.78 | 42.3 |
-| `Qwen3.5-9B-UD-Q4_K_XL` | `off` | 5/5 | 5/5 | 4/4 | 2/4 | **16/18** | 57.69 | 65.2 |
-| `Qwen3.5-9B-UD-Q4_K_XL` | `on (budget=512)` | 4/5 | 5/5 | 3/4 | 4/4 | **16/18** | 57.40 | 209.5 |
-| `gemma-4-12b-it-IQ4_XS` | `off` | 5/5 | 4/5 | 4/4 | 4/4 | **17/18** | 43.88 | 93.2 |
-| `gemma-4-12b-it-IQ4_XS` | `on (budget=512)` | 5/5 | 5/5 | 4/4 | 4/4 | **18/18** | 40.10 | 289.1 |
-
-Notes on misses (and earlier v1 12-task uncapped thinking run):
-- `Qwen3.5-4B` (`off`): missed `code_write_py` (`tuple` item assignment), `code_parse_cron`, `tool_missing_arg` (fabricated a `2023-10-25` datetime), and `thai_exam_logic` (picked `ก` instead of `ข`).
-- `Qwen3.5-9B` (`off`): aced **5/5** coding, **5/5** JSON/tools (including multi-turn chaining + refusing fabricated reminder dates), and **4/4** reasoning; missed `thai_rewrite` (kept one stiff phrase) and `thai_exam_logic` (omitted `ANSWER:` marker).
-- `Qwen3.5-9B` (`on`, `budget=512`): aced **4/4** Thai (`thai_rewrite` + `thai_exam_logic`) and **5/5** JSON/tools in `209.5 s`, while missing `code_parse_cron` and `instruct_ifeval_hard` (used forbidden markdown formatting).
-- `gemma-4-12b-it-IQ4_XS` (`off`): aced **5/5** coding, **4/4** reasoning, and **4/4** Thai in `93.2 s`; only miss was `tool_missing_arg` (fabricated `2023-10-27 10:00`).
-- `gemma-4-12b-it-IQ4_XS` (`on`, `budget=512`): aced **18/18** (`40.1 tok/s`, `289.1 s`), refusing fabricated reminder args cleanly.
-- Earlier v1 12-task `Qwen3.5-9B` (`on`, uncapped, `max_tokens=2048`) scored **8/12** (`272.2 s`) because 4 tasks hit `finish_reason=length` inside thinking tokens.
+## Phase 1 & Phase 2 baseline (2026-12-09..10)
+Full `llama-bench.exe` depth tables (`0–32K`), CPU-offload `-ngl` cliff, `bench_niah.py` (`9/9` across `16K–64K`), `llama-perplexity` (`f16` vs `q8_0` KV — zero loss), and `bench_cap.py` v2 (18-task) tables/miss notes are archived in [phase1-2-baseline.md](phase1-2-baseline.md). Summary (`llama.cpp b13099` CUDA 12.4, `-fa on`, `q8_0` KV):
+- `Qwen3.5-4B-Q4_K_M` (`2.55 GB`, peak `5,319 MiB`): `95.7→69.2 tok/s` (`0→32K`), `9/9` `32K` NIAH, **14/18** (`90.8 tok/s`).
+- `Qwen3.5-9B-UD-Q4_K_XL` (`5.56 GB`, peak `7,837 MiB`): `57.4→43.1 tok/s` (`0→32K`), `9/9` `64K` NIAH (`-np 1`), **16/18** (`57.7 tok/s`; `4/4` Thai at `budget=512`). Offload cliff: `57.4 → 27.5` (`-ngl 28`) → `18.1 tok/s` (`-ngl 24`).
+- `gemma-4-12b-it-IQ4_XS` (peak `7,895 MiB`): `47.0→42.9 tok/s` (`0→8K`), `9/9` `32K` NIAH (`-np 1`; default `np=4` spills WDDM at `32K`), **17/18** (`off`, `43.9 tok/s`) / **18/18** (`budget=512`, `40.1 tok/s`). Tokenizer efficiency (`chars/token`): `Qwen3.5` `th=4.367, en=5.942` vs `Gemma 4` `th=3.111, en=5.874`.
 
 ## Daily-driver recommendation (RTX 3070 Laptop 8 GB VRAM)
 Always enable Flash Attention (`-fa on`) and `q8_0` KV cache (`-ctk q8_0 -ctv q8_0`) — verified zero perplexity loss and keeps 9B/12B fits inside 8 GB VRAM.
 
-0. **Highest quality & `64K–256K` context (`Qwen4-35B-A3B-UD-IQ2_XXS`, D-025/D-026/D-033/D-034):**
-   - **Highest accuracy & coding (`<= 64K`, or precision-sensitive `128K–256K`):** **`Basalt-Ampere v0.11.0-ampere.4`** (`qwen4.basalt`, `--ple-io direct --prompt-cache 0 --conversation-cache-mib 0 --spec 0 --reasoning-effort none`): **`--kv k8v4 --resident-budget-gib 4`** matches Colab `q8_0` on local `bench_v3` (**`34/45`**, Coding **`11/20`**, Research `15/15`, Tools `8/10`, `0` trunc, `79.8 tok/s`, `514.8 s`), holds `18.00 ± 1.41 / 23` short (`9.3 MB/100tok` NVMe) and `8/8` @ `16K–28K`, and scales to `256K` with `--kv-resident 20480` (`2,458 pp / 55.0 tg`).
+0. **Highest quality & `64K–256K` context (`Qwen4-35B-A3B-UD-IQ2_XXS`, D-025/D-026/D-033/D-034/D-038/D-039):**
+   - **Highest accuracy for coding & multi-turn agents (`<= 64K`, D-039):** **`Basalt-Ampere v0.11.0-ampere.4`** (`qwen4.basalt`, `--kv k8v4 --resident-budget-gib 4 --ple-io direct --prompt-cache 0 --conversation-cache-mib 0 --spec 0`) with **bounded reasoning** (`--reasoning-effort low --reasoning-budget-tokens 3072 --answer-room 2560 --thinking-loop-tokens 64 --thinking-max-codeblocks 4`): **`39/45` greedy** (Coding `14/20`, Research `15/15`, Tools `10/10`, `0` trunc, `74–76 tok/s`) and **`35.33 ± 1.53 / 45` (`pass^3 31/45`)** across 3 sampled seeds `t=0.25` (Coding **`12.0/20` `+11.7 pp`**, Agents **`4.33/5` `86.7%`**, hard `vc_*` **`4×`** vs `--reasoning off`, beating `Gemma 4 26B` `34.33/45` & `4`-bit `UD3.5-IQ4_XS` `--reasoning off` `35/45`). Optional `--spec 8 --ram-reserve-mib 1024` runs greedy bounded reasoning at **`138.8 tok/s`** (`36/45`).
+   - **No-reasoning fast coding & precision `128K–256K` (`--reasoning-effort none`):** same `Basalt-Ampere v0.11 --kv k8v4` hits **`34/45`** (Coding `11/20`, Research `15/15`, Tools `8/10`, `0` trunc, `79.8 tok/s`, `9.3 MB/100tok` NVMe), matching Colab `q8_0`, and scales to `256K` with `--kv-resident 20480` (`2,458 pp / 55.0 tg`).
    - **Fastest `128K–256K` filled reading/synthesis (`nvfp4`):** **`Basalt-Ampere v0.11.0-ampere.4`** `--kv nvfp4 --ram-reserve-mib 1024 --resident-budget-gib 2` hits **`3,060 pp / 60.2 tg`** @ `128K` (`47.2 s`) and **`2,958 pp / 59.0 tg`** @ `256K` (`260,101` tok, `92.9 s`, `6,883 MiB` VRAM, `53.4 MB/100tok` decDisk, `2/2` recall), holding `15/15` Research & `8/10` Tools on `bench_v3` (`31/45` overall — `-3` on single-shot coding vs `k8v4`, D-034). Spliced DFlash-2 (`--spec 8 --ram-reserve-mib 1024`) stays optional for greedy/long speed only (`116.2 tok/s` @ 16K/28K, D-026).
    - **Fastest interactive agent/tools/chat & `64K` filled context:** **`PolyStrata v0.2.20-poly.18`** (`--kv nvfp4 --vram-physical --vram-pool --vram-reserve-mib 384 --ram-experts-mib 4608` short / `3072` @ `64K` `--ple-direct --prompt-cache 0`, MTP-8, in-place GGUF, DP-only): **`129.8 tok/s`** on `bench_v3` (`32/45`, **`4/5` agent**, **`9/10` tools**, `15/15` research, `0/6` `vc_*`, `369.5 s` wall), `138.0 tok/s` `bench_hard` (`17.25 ± 1.71 / 23`, greedy `19/23`), and **`81.3 tok/s`** @ `64K` (`6.6 GB` pfDisk, `2/2` recall); add `--kv-block-cache 4096` for `128K–256K` (`1,977 pp / 66.1 tg` @ 128K, `1,940 pp / 55.4 tg` @ 256K, `13.7`/`42.8 GB` pfDisk).
    - **Optional local hard single-shot coding specialist (`Gemma 4 26B-A4B UD-Q3_K_M`, D-034/D-036):** **`PolyStrata v0.2.20-poly.18`** (`--kv int8` or `--kv int8k`, `--vram-physical --vram-pool --vram-reserve-mib 384 --ram-experts-mib 4096 --prompt-cache 0 --draft-model models/gguf/gemma-4-26B-A4B-it-UD-Q3_K_M/mtp-gemma-4-26B-A4B-it-Q8_0.gguf`, in-place GGUF, DP-only): **`86.4 tok/s`** @ d0 / **`71.2 tok/s`** @ 16K / **`1,869 tok/s`** `pp@16K` (`69.7%` MTP accept, `10.0 MB/100t` decDisk, `2,116 MB` minRAM; `69.0 / 59.6` without draft, ~3× faster than `llama.cpp`), scoring **`33/45`** on local `bench_v3` (`3/6` `vc_*`, `15/15` research, `4` 8K truncs) and **`8/10` strict / `9/10` grounded Tools** (`15/15` research) with `--grounding-prompt`.
@@ -179,10 +54,10 @@ Always enable Flash Attention (`-fa on`) and `q8_0` KV cache (`-ctk q8_0 -ctv q8
 
 ## Later (backlog, owner OK per item)
 - **Eval v2.1 run** (2026-12-14): results in [hard-eval.md](hard-eval.md) § v2.1 results. MTP drop item closed (contention from downloads: 48.6 vs 35.8 tok/s with them idle).
-- **Optional local `llm-capability` follow-up (`0` CUs):** optional 3-seed (`t=0.25`) local `bench_v3` confirmation on `Basalt k8v4` vs `PolyStrata nvfp4` (or `Gemma 4 26B` MTP `t=0` parity check via `--groups mtp_v3_rt`) if multi-seed CI is ever wanted. Done when `--compare-bootstrap` reports 95% CI (check: `python experiments/llm-capability/bench_v3.py --compare-bootstrap ...`).
-- **Open leftovers (Qwen4 / Colab):** Optional Colab custom Qwen4 quant/repack (e.g. `GSQ-RCO IQ3_XXS` + smaller Engram, STQ-Trellis, or `240E` retry per D-016/D-024) only if owner wants higher quality at `256K` and approves CU spend (`180.28` CUs remaining). Done when a Colab gate passes D-027/D-021 bars before any local download.
-- **Thai OCR round** ([../thai-ocr/PLAN.md](../thai-ocr/PLAN.md) § Next round, D-028–D-032, D-035): keeping Vision (`v6_medium_det + Synth V1 ep4 (vpad4-2, min_conf=0.50)` stays best unified local checkpoint; `Synth V4.1-ep4` proved `13/13` payment, `13/13` net line, `279/279` prices, `108/112` `0w` cards; paused).
-- **Grounding (tool/document over training knowledge) & Kiwix/Wikipedia offline stack:** compare `--grounding-prompt` off vs on per model. If a strict prompt keeps a model grounded, research and implement a Qwen4 + Kiwix/Wikipedia offline grounding stack (`zim-mcp` + `supergateway` serving a no-pic Wikipedia ZIM for LLM tool calls, optional `kiwix-serve` maxi ZIM for human reference links, `llama-server` WebUI + strict citation prompt; [community-leads.md](community-leads.md)) or a small local doc/search MCP for the daily driver; if not, try reasoning-on and quote-the-source answers first. Separate project; don't build before the numbers.
+- **Optional local `llm-capability` follow-up (`0` CUs):** optional 3-seed (`t=0.25`) local `bench_v3` confirmation on `Basalt k8v4` vs `PolyStrata nvfp4` if multi-seed CI is ever wanted (Gemma 4 26B MTP `t=0` parity settled 2026-12-29: `22/25`, `0` flips, `89.4 tok/s`, D-036). Done when `--compare-bootstrap` reports 95% CI (check: `python experiments/llm-capability/bench_v3.py --compare-bootstrap ...`).
+- **Open leftovers (Qwen4 / Colab):** Qwen4 2–4 bit `--reasoning off` quant hunting closed in D-038 (`UD3.5-IQ4_XS` 4.25 bpw capped at `35/45` vs existing `UD-IQ2_XXS` `34/45`; `172.82` CUs remaining). Only revisit Colab for a genuinely new model family or if owner explicitly wants a `240E` prune retry.
+- **Thai OCR round** ([../thai-ocr/PLAN.md](../thai-ocr/PLAN.md) § Next round, D-028–D-032, D-035, D-037): keeping Vision (`v6_medium_det + soup(50/25/25)` is best unified local checkpoint: `5/5` Dec-26 LM, `56/56` old LM, `1/1` held-out 7-Eleven, `108/117` `0w` 7-Eleven w/ `13/13` raw payment & `279/279` prices / `0` splits, `59/59` slips, `36/36` `qc` amts, `109/112` cards; clean pipeline promoted with `37/37` tests; paused).
+- **Grounding (tool/document over training knowledge) & Kiwix/Wikipedia offline stack:** local stdlib FTS5+BM25 MCP server + `verify_quote` verifier + Kiwix/Wikipedia guide built in `tools/grounding-mcp/` (`17/17` unit tests pass; live E2E smoke verified `3/3` against local `Basalt v0.11` `Qwen4`: `search_docs → read_doc → verify_quote` `found=True` on D-036 & D-033 + clean abstention on absent D-099; `out/live_grounding_mcp_qwen4.json`). Optional later: download a Wikipedia ZIM (`wikipedia_en_top_nopic`, ~2–4 GB) via `fetchbox` and verify `openzim-mcp` + `supergateway` (`Done when openzim-mcp answers a live offline Wikipedia lookup`).
 - **LLT power preset:** retest the long tasks on a performance preset while plugged in (owner's click).
 - **QLoRA a 4B** for one narrow task (OCR field extraction), only if prompting keeps failing.
 
@@ -197,3 +72,5 @@ Always enable Flash Attention (`-fa on`) and `q8_0` KV cache (`-ctk q8_0 -ctv q8
 - **2026-12-24 (v3 eval suite & Colab 2-stage funnel, D-027):** Built `bench_v3.py`, `v3_tasks_{coding,agent,research,tools}.py`, `colab_bench_v3.{py,ipynb}`, and `test_v3_harness.py` (45 tasks, 225/225 `--self-test`, 14/14 unit tests). Screened 10 candidates on Colab L4 (`~14.1` CUs, VM deleted): Stage 1 greedy top 3 were `gemma4_26b_q3km` (`36/45`, `14/20` coding), `gemma4_26b_iq4xs` (`35/45`), and baseline `qwen4_iq2xxs` (`34/45`, `0` trunc, `9/10` tools), while `groot_q4km` (`32`), `qwen4_gsq_iq2s` (`31`), `gemma4_26b_q2kxl` (`31`), `tiel_iq3xxs` (`30`), `qwen4_iq2xs` (`30`), `groot_iq3xs` (`29`), and `inkling2_iq3xxs` (`26`, ignored `--reasoning off`, `18` trunc) trailed. In Stage 2 (3 sampled seeds `t=0.25`), `gemma4_26b_q3km` tied overall (`34.33` vs `33.67/45`, `+1.48 pp [-8.89, +11.85]`, `p=0.758`, `pass^3 30/45` both) and dropped on multi-turn agent coding (`0/5` `pass^3` vs `2/5`) and tools (`7.33` vs `9.00/10`) → kept `Qwen4 UD-IQ2_XXS` daily driver (`gemma-4-26B-A4B-it-UD-Q3_K_M.gguf` later downloaded for local speed check).
 - **2026-12-28 (`64K → 128K → 256K` real filled context ladder, D-033):** Ran 27 detached runs (`64,503` / `130,145` / `260,101` tokens, dual passkeys @ 25% & 75% + 256-tok summary, Edge closed, `0 MiB` idle VRAM, driver `621.47`). All three engines hit **`2/2` exact recall at `256K`**: **`Basalt-Ampere v0.11.0-ampere.4`** (`--kv nvfp4 --ram-reserve-mib 1024 --resident-budget-gib 2`: **`2,958 tok/s` pp**, **`59.0 tok/s` tg**, `92.9 s` wall, `6,883 MiB` VRAM, **`53.4 MB/100t`** decDisk; `128K nvfp4`: **`3,060 pp / 60.2 tg`** in `47.2 s`), **`PolyStrata v0.2.20-poly.18`** (`64K nvfp4`: **`81.3 tg`**, `6.6 GB` pfDisk; `128K`/`256K` `--kv-block-cache 4096`: `1,977 pp / 66.1 tg` and `1,940 pp / 55.4 tg`, `13.7`/`42.8 GB` pfDisk), and **`strata-relic v0.1.0`** (after fixing CUDA `layer-major` prefill crash with `STRATA_PREFILL_LAYER_MAJOR=0`: `1,431–1,559 pp / 47.5–48.6 tg`, **`2.9–4.3 GB`** pfDisk). Rejected BasinKV (`2.5–4.1×` slower prefill) and PolyStrata `--stage-ring`/`--draft-head-q4`/`--draft-screen`/`--cold-q2-lut` (all regressed @ 64K).
 - **2026-12-28..29 (Local `bench_v3` `nvfp4` parity, `Gemma 4 26B-A4B` MTP drafter & grounding A/B, D-034/D-036):** Ran 10 detached local runs (`ctx=32768`, `t=0, seed=42`, Edge closed, `0 MiB` idle VRAM, `compare.py` + transcript/log audited). On `Qwen4 UD-IQ2_XXS`, **`Basalt-Ampere v0.11 --kv k8v4`** matched Colab `q8_0` at **`34/45`** (`11/20` coding, `15/15` research, `8/10` tools, `79.8 tok/s`, `514.8 s`, `0` trunc), while **`Basalt --kv nvfp4`** (`31/45`, `8/20` coding) and **`PolyStrata poly.18 --kv nvfp4`** (`32/45`, `8/20` coding with `4/5` agent, `9/10` tools, **`129.8 tok/s`**) dropped single-shot coding (`0/6` `vc_*`). On **`gemma-4-26B-A4B-it-UD-Q3_K_M.gguf`**, **`PolyStrata poly.18 --kv int8 --ram-experts-mib 4096`** ran **~3× faster** than `llama.cpp b13099` (`69.0 / 59.6 tok/s` `--no-draft` vs `21.7–23.8`; **`86.4 / 71.2 tok/s`**, `1,869` pp@16K, `69.7%` accept, `2,116 MB` minRAM with **`--draft-model mtp-gemma-4-26B-A4B-it-Q8_0.gguf`**), hit **`33/45`** on `bench_v3` (`3/6` `vc_*`, `4` truncs), and with **`--grounding-prompt`** rose to **`8/10` strict / `9/10` grounded Tools** (`15/15` research, curing both `ht_tool_first` and `ht_tool_absent` hallucination).
+- **2026-12-29 (Colab L4 Option #2 & 3–4 bit ceiling sweep, D-038):** Screened 8 candidates (`7.46` CUs, VM deleted, `172.82` CUs left; all audited via `compare.py` + Go `shell-investigator`): `qwen4_ud35_iq4xs` (`4.25 bpw`, `19.11 GiB`) capped at **`35/45`** (`11/20` coding, `15/15` research, `9/10` tools, `0` trunc), while `qwen4_ora_260`, `qwen4_ud35_iq2xs`, and `qwen4_stq_250_v3` tied baseline at `34/45`, `qwen4_gsq_iq3xxs` hit `33/45`, `qwen4_stq_225_xylo` & `qwen4_ud35_iq2xxs` `30/45`, and `bonsai25_q2_0_mtp` `29/45` → closed Qwen4 `--reasoning off` quant hunting; kept Dec-10 `UD-IQ2_XXS`.
+- **2026-12-29 (Local bounded reasoning, `Gemma 4 26B` MTP parity & live `tools/grounding-mcp/` smoke, D-036/D-039):** Verified `Gemma 4 26B` MTP `t=0` parity (`22/25`, `0` flips, `89.4 tok/s`), live `tools/grounding-mcp/local_docs_mcp.py` E2E (`3/3`, `search_docs → read_doc → verify_quote` `found=True` + clean abstention), and `Basalt-Ampere v0.11 --kv k8v4` bounded reasoning (`--reasoning-effort low --reasoning-budget-tokens 3072 --answer-room 2560 --thinking-loop-tokens 64 --thinking-max-codeblocks 4`): **`39/45` greedy** (`14/20` coding, `15/15` research, `10/10` tools, `0` trunc, `74–76 tok/s`; `--spec 8`: `36/45` @ `138.8 tok/s`; `rmed b4608` coding: `14/20` w/ `5/5` agents) and **`35.33 ± 1.53 / 45`** (`pass^3 31/45`, Coding `+11.7 pp`, Agents `86.7%`, `vc_*` `4×`, mean score `0.911` vs `0.882`) across 3 sampled seeds `t=0.25` (audited via Go `shell-investigator`).
