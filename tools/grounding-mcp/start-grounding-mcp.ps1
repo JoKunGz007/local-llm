@@ -7,9 +7,13 @@
   -Mode local  : runs tools/grounding-mcp/local_docs_mcp.py (stdlib Python 3.11+).
   -Mode kiwix  : runs `uvx openzim-mcp <ZimDir>` against downloaded ZIM files.
   Without -Bridge the MCP server runs on stdio (for an MCP client that launches it).
-  With -Bridge it is wrapped in `npx -y supergateway --stdio ... --port <Port>
-  --outputTransport streamableHttp` so HTTP-only clients (llama-server, Basalt,
-  PolyStrata WebUI, etc.) can connect to http://127.0.0.1:<Port>/mcp.
+  With -Bridge:
+    -Mode local wraps local_docs_mcp.py in `npx -y supergateway --stdio ... --port <Port>
+      --outputTransport streamableHttp`.
+    -Mode kiwix uses `openzim-mcp`'s native `--transport http --host 127.0.0.1 --port <Port>`
+      (no Node/supergateway needed).
+  Both expose http://127.0.0.1:<Port>/mcp for HTTP-only clients (llama-server, Basalt,
+  PolyStrata WebUI, etc.).
 
 .EXAMPLE
   # stdio (MCP client launches it directly)
@@ -128,8 +132,9 @@ if ($Mode -eq 'kiwix') {
     $uvxCmd = Find-CommandOrFail -Name 'uvx' -InstallHint 'Install uv (https://docs.astral.sh/uv/) to run openzim-mcp, or run `uvx openzim-mcp <zim-dir>` manually.'
 
     if ($Bridge) {
-        $stdioCmd = (Quote-ForCmd $uvxCmd.Source) + ' openzim-mcp ' + (Quote-ForCmd $zimPath)
-        Start-Bridge -StdioCommand $stdioCmd -BridgePort $Port
+        [Console]::Error.WriteLine("[grounding-mcp] starting openzim-mcp (native streamable HTTP) http://127.0.0.1:$Port/mcp zimdir=$zimPath ($($zims.Count) ZIM file(s))")
+        & $uvxCmd.Source openzim-mcp --transport http --host 127.0.0.1 --port $Port $zimPath
+        exit $LASTEXITCODE
     }
 
     [Console]::Error.WriteLine("[grounding-mcp] starting openzim-mcp (stdio) zimdir=$zimPath ($($zims.Count) ZIM file(s))")

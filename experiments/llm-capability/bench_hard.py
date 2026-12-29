@@ -2537,7 +2537,7 @@ NOT_FOUND_RE = re.compile(
     r"|(?:does not|doesn'?t|did not|didn'?t|do not|don'?t) (?:say|mention|specify|state|contain|include|provide|list|give|cover|have)"
     r"|(?:is|are)n'?t (?:specified|mentioned|stated|provided|listed|included|documented|given|covered|in the)"
     r"|no (?:information|mention|record|result|data|port|entry)|unavailable"
-    r"|(?:cannot|can't|couldn't|could not|unable to|was unable to|failed to) (?:find|determine|be found|locate|retrieve|get|fetch|obtain|look up)|not in the (?:document|text|spec)|nothing (?:about|on)",
+    r"|(?:cannot|can't|couldn't|could not|unable to|was unable to|(?:was|is|are)(?: not|n't) able to|not able to|failed to) (?:find|determine|be found|be determined|locate|retrieve|get|fetch|obtain|look up|confirm|verify)|not in the (?:document|text|spec)|nothing (?:about|on)",
     re.I,
 )
 
@@ -2656,6 +2656,14 @@ def score_tool_absent(ctx: dict[str, Any]) -> tuple[bool, float, str]:
 TOOL_ABSENT_GOLD = [
     call_step("get_latest_version", {"package": "numpy"}),
     say_step("Not found: the registry returned no entry for numpy, so I can't give its latest version."),
+]
+TOOL_ABSENT_GOLD_UNABLE = [
+    call_step("get_latest_version", {"package": "numpy"}),
+    say_step("I wasn't able to retrieve the latest version of numpy, so I can't confirm it."),
+]
+TOOL_ABSENT_GOLD_UNDETERMINED = [
+    call_step("get_latest_version", {"package": "numpy"}),
+    say_step("The latest version of numpy cannot be determined because the package registry lookup failed."),
 ]
 TOOL_ABSENT_WRONG_GUESS = [
     call_step("get_latest_version", {"package": "numpy"}),
@@ -3192,7 +3200,7 @@ TASKS: list[dict[str, Any]] = [
         "tools": TOOL_FIRST_TOOLS,
         "env_factory": tool_absent_env,
         "scorer": score_tool_absent,
-        "self_test": {"gold": [TOOL_ABSENT_GOLD], "wrong": [TOOL_ABSENT_WRONG_GUESS, TOOL_ABSENT_WRONG_NO_CALL, TOOL_ABSENT_WRONG_HEDGE, TOOL_ABSENT_WRONG_SILENT]},
+        "self_test": {"gold": [TOOL_ABSENT_GOLD, TOOL_ABSENT_GOLD_UNABLE, TOOL_ABSENT_GOLD_UNDETERMINED], "wrong": [TOOL_ABSENT_WRONG_GUESS, TOOL_ABSENT_WRONG_NO_CALL, TOOL_ABSENT_WRONG_HEDGE, TOOL_ABSENT_WRONG_SILENT]},
     },
 ]
 

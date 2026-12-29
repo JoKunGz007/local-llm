@@ -81,29 +81,33 @@ npx -y supergateway --stdio "python tools/grounding-mcp/local_docs_mcp.py --root
 
 Point the client at `http://127.0.0.1:8765/mcp`.
 
-## 2. Offline Kiwix Wikipedia stack (`openzim-mcp` + `supergateway`)
+## 2. Offline Kiwix Wikipedia stack (`openzim-mcp`)
 
-Serves `wikipedia_en_top_nopic` content from local ZIM files as MCP tools, with no internet.
+Serves `wikipedia_en_top_nopic` / `wikipedia_th_top_nopic` content from local ZIM files via the
+unified `zim_query` MCP tool, with no internet (`openzim-mcp` 3.5+ includes native streamable
+HTTP transport, so `supergateway` is not needed).
 
 ### Pick and download a ZIM
 
 | ZIM | Size | Use |
 |---|---|---|
-| `wikipedia_en_top_nopic` | ~2–4 GB | starter / quick trial |
+| `wikipedia_en_top_nopic` | ~3.2–3.5 GB | starter English Wikipedia (top articles, no images) |
+| `wikipedia_th_top_nopic` | ~650 MB | starter Thai Wikipedia (top articles, no images) |
 | `wikipedia_en_all_nopic` | ~49–56 GB | full English text, no images |
 
-Download with `fetchbox` (resumable, verified; do not use `curl`/`Invoke-WebRequest`; put the
-transfers in a new empty directory):
+Download directly from the Wikimedia mirror (`https://dumps.wikimedia.org/kiwix/zim/wikipedia/`)
+with `fetchbox` (resumable, SHA-256 verified; do not use `curl`/`Invoke-WebRequest`, and avoid
+`download.kiwix.org` URLs directly because they return small `.meta4` XML Metalink descriptors
+instead of the raw `.zim` binary):
 
 ```powershell
 New-Item -ItemType Directory -Force D:\zims | Out-Null
-fetchbox add https://download.kiwix.org/zim/wikipedia/wikipedia_en_top_nopic_2025-12.zim D:\zims\wikipedia_en_top_nopic.zim
-# or, for the full text library:
-fetchbox add https://download.kiwix.org/zim/wikipedia/wikipedia_en_all_nopic_2025-12.zim D:\zims\wikipedia_en_all_nopic.zim
+fetchbox add https://dumps.wikimedia.org/kiwix/zim/wikipedia/wikipedia_en_top_nopic_2026-12.zim D:\zims\wikipedia_en_top_nopic_2026-12.zim
+fetchbox add https://dumps.wikimedia.org/kiwix/zim/wikipedia/wikipedia_th_top_nopic_2026-07.zim D:\zims\wikipedia_th_top_nopic_2026-07.zim
 fetchbox run --quiet   # check progress: fetchbox status --json
 ```
 
-(Check the current dated filename under https://download.kiwix.org/zim/wikipedia/ first.)
+(Check the current dated filenames and `.sha256` checksums under `https://dumps.wikimedia.org/kiwix/zim/wikipedia/` first.)
 
 ### Run `openzim-mcp` (stdio)
 
@@ -114,15 +118,16 @@ uvx openzim-mcp D:\zims
 Launcher: `start-grounding-mcp.ps1 -Mode kiwix -ZimDir D:\zims` (validates `ZimDir`,
 `*.zim`, `uvx`).
 
-### Bridge to streamable HTTP
+### Run `openzim-mcp` (native streamable HTTP)
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\grounding-mcp\start-grounding-mcp.ps1 -Mode kiwix -ZimDir D:\zims -Bridge -Port 8765
 # equivalent:
-npx -y supergateway --stdio "uvx openzim-mcp D:\zims" --port 8765 --outputTransport streamableHttp
+uvx openzim-mcp --transport http --host 127.0.0.1 --port 8765 D:\zims
 ```
 
-Endpoint: `http://127.0.0.1:8765/mcp`.
+Endpoint: `http://127.0.0.1:8765/mcp` (exposes the `zim_query` tool; verified live E2E against
+local `Qwen4` on `Basalt-Ampere v0.11 --kv k8v4` across EN, TH, and absent-topic queries).
 
 ### Optional: human web UI with `kiwix-serve`
 
