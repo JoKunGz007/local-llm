@@ -1,0 +1,749 @@
+diff --git a/engine/src/poly/engine.cpp b/engine/src/poly/engine.cpp
+index c7bbc71..6320e3e 100644
+--- a/engine/src/poly/engine.cpp
++++ b/engine/src/poly/engine.cpp
+@@ -4178,6 +4178,7 @@ int Engine::metal_grow_cache(size_t target_bytes, int max_slabs, const std::func
+                 if (!swap_ && cached_ > 0 && !all_cached() && opt_.expert_swaps != 0) start_swaps();
+                 else if (swap_ && cached_ > 0 && !all_cached()) start_async_ranker();
+             } else {
++                if (bell_pending_) bell_unwind();
+                 (void) cudaStreamSynchronize(cs(st_));
+                 try { metal_invalidate_graphs(); } catch (...) {}
+                 slots_table_dirty_ = true;
+@@ -4731,6 +4732,7 @@ void Engine::metal_cover(int64_t end) {
+                     graphs_invalidated = true;
+                 }
+             } catch (...) {
++                if (bell_pending_) bell_unwind();
+                 (void) cudaStreamSynchronize(cs(st_));
+                 release(p, /*nothrow=*/true);
+                 throw;
+@@ -5168,6 +5170,7 @@ void Engine::materialize_bound_kv_cow_prefix(int64_t keep_pos) {
+         }
+         sync_st("materialize_kv_cow");
+     } catch (...) {
++        if (bell_pending_) bell_unwind();
+         (void) cudaStreamSynchronize(cs(st_));
+         for (const Replacement& r : next) release_raw(r.p);
+         throw;
+@@ -5783,6 +5786,7 @@ void Engine::cover_rows(int64_t end) {
+                         "the attention cache");
+             },
+             [&]() {
++                if (bell_pending_) bell_unwind();
+                 if (st_) {
+                     (void) cudaStreamSynchronize(cs(st_));
+                     (void) cudaGetLastError();
+@@ -6270,6 +6274,7 @@ size_t Engine::release_card_kv() {
+                 std::terminate();
+             }
+             again_ = SIZE_MAX;
++            if (bell_pending_) bell_unwind();
+             (void) cudaStreamSynchronize(cs(st_));
+             for (const Replacement& r : next) release(r.p);
+             throw;
+@@ -9162,6 +9167,7 @@ void Engine::fill_expert_cache() {
+                     ti = batch_end;
+                 }
+             } catch (...) {
++                if (bell_pending_) bell_unwind();
+                 (void) cudaStreamSynchronize(cs(st_));
+                 exp_ = metal_slabs_.empty() ? nullptr : metal_slabs_.front().base;
+                 metal_free_slots_.assign((size_t) std::max(0, n_trade_), {});
+@@ -15781,11 +15787,16 @@ size_t Engine::shrink_host_ram(size_t target_bytes) {
+             free_h_res();
+         }
+         if (next_pin_[0] || next_pin_[1]) {
+-            for (int k = 0; k < 2; ++k) {
+-                if (next_ev_[k] && cudaEventSynchronize((cudaEvent_t) next_ev_[k]) != cudaSuccess) cudaGetLastError();
+-                if (next_pin_[k]) freed += next_pin_bytes_;
++            if (bell_pending_) {
++                try { bell_serve(); } catch (...) { if (bell_pending_) bell_unwind(); }
++            }
++            if (!bell_pending_) {
++                for (int k = 0; k < 2; ++k) {
++                    if (next_ev_[k] && cudaEventSynchronize((cudaEvent_t) next_ev_[k]) != cudaSuccess) cudaGetLastError();
++                    if (next_pin_[k]) freed += next_pin_bytes_;
++                }
++                free_next_pin();
+             }
+-            free_next_pin();
+         }
+ #if defined(STRATA_GPU_METAL)
+         const size_t agg_b = agg_buffers_bytes();
+@@ -18027,6 +18038,7 @@ void Engine::pool_read(const Layer& L, PoolRead& r) {
+ bool Engine::moe(Layer& L, int il, int n, const std::function<void()>* first) {
+     const size_t e_row = (size_t) n_embd_;
+     Clock::time_point t0 = Clock::now();
++    if (bell_pending_) bell_serve();
+     ck(cudaEventSynchronize((cudaEvent_t) ev_), "router");
+     stats_.route_wait_ms += ms_since(t0);
+     if (block_pass_) route_block(il, h_rl_, n);
+@@ -18516,6 +18528,7 @@ bool Engine::moe_defer(Layer& L, int il, int n, bool allow_defer_cur, DeferState
+     }
+     const size_t e_row = (size_t) n_embd_;
+     Clock::time_point t0 = Clock::now();
++    if (bell_pending_) bell_serve();
+     ck(cudaEventSynchronize((cudaEvent_t) ev_), "router");
+     stats_.route_wait_ms += ms_since(t0);
+     if (block_pass_) route_block(il, h_rl_, n);
+@@ -19293,7 +19306,7 @@ bool Engine::moe_card(Layer& L, int il, int n, bool defer_active, int prev_il, i
+             moe_left_scale_ = nullptr;
+         }
+     }
+-    if (!fused_done && poly_moe_fused_enabled() && !L.mixed() && !(situ_beta_ > 0) && !gelu_ &&
++    if (!fused_done && poly_moe_fused_enabled() && !L.mixed() && !(situ_beta_ > 0) &&
+         poly_moe_fused_supported((int) L.gu_type, (int) L.d_type, n_embd_, n_ff_exp_)) {
+         const ExpertScales es = expert_scales(L, d_ids_);
+         moe_left_scale_ = moe_sum_later(n) && !L.h_s_down.empty() ? fp(L.s_down) : nullptr;
+@@ -19311,6 +19324,7 @@ bool Engine::moe_card(Layer& L, int il, int n, bool defer_active, int prev_il, i
+         fa.gate_scale = es.gate;
+         fa.up_scale = es.up;
+         fa.clamp_limit = clamp_exp_[(size_t) il];
++        fa.gelu = gelu_;
+         fa.n_tok = n;
+         fa.n_used = n_used_;
+         fa.n_embd = n_embd_;
+@@ -19886,6 +19900,11 @@ void Engine::bell_serve() {
+             ck(q, "the doorbell");
+         }
+         if (spins % 4096 == 0 && Clock::now() - moved > std::chrono::seconds(60)) {
++            std::fprintf(stderr,
++                         "strata-poly: doorbell watchdog 60s: seen=%u ring=%u ack=%u ack_def=%u defer=%d pending=%d\n",
++                         bell_seen_, h_bell_->ring, h_bell_->ack, h_bell_->ack_def, bell_defer_ ? 1 : 0,
++                         bell_pending_ ? 1 : 0);
++            std::fflush(stderr);
+             bell_unwind();
+             throw std::runtime_error("the doorbell: no ring and no end from the card in 60 s");
+         }
+@@ -19913,14 +19932,41 @@ void Engine::bell_unwind() {
+     }
+     h_bell_->abort = 1;
+     if (h_bell2_) h_bell2_->abort = 1;
+-    std::atomic_thread_fence(std::memory_order_release);
+-    if (st_) cudaStreamSynchronize(cs(st_));
+-    if (ecard_) ecard_->sync();
++    std::atomic_thread_fence(std::memory_order_seq_cst);
++    bool drained = true;
++    if (st_) {
++        const Clock::time_point deadline = Clock::now() + std::chrono::seconds(10);
++        for (unsigned spins = 0;; ++spins) {
++            const cudaError_t q = cudaStreamQuery(cs(st_));
++            if (q == cudaSuccess) break;
++            if (q != cudaErrorNotReady) {
++                (void) cudaGetLastError();
++                drained = false;
++                break;
++            }
++            if (Clock::now() > deadline) {
++                drained = false;
++                std::fprintf(stderr, "strata-poly: bell_unwind: card stream did not unwind within 10 s\n");
++                std::fflush(stderr);
++                break;
++            }
++            if (spins % 4096 == 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
++            else strata_cpu_pause();
++        }
++    }
++    if (!drained) {
++        std::fprintf(stderr, "strata-poly: bell_unwind: card stream not drained; leaving bell pending\n");
++        std::fflush(stderr);
++        return;
++    }
++    if (ecard_) {
++        try { ecard_->sync(); } catch (...) {}
++    }
+     if (d_bell_seq_) {
+         if (st_) {
+             cudaMemsetAsync(d_bell_seq_ + 1, 0, 3 * sizeof(uint32_t), cs(st_));
+             if (d_bell_seq2_) cudaMemsetAsync(d_bell_seq2_ + 1, 0, 3 * sizeof(uint32_t), cs(st_));
+-            cudaStreamSynchronize(cs(st_));
++            if (cudaStreamSynchronize(cs(st_)) != cudaSuccess) (void) cudaGetLastError();
+         } else {
+             cudaMemset(d_bell_seq_ + 1, 0, 3 * sizeof(uint32_t));
+             if (d_bell_seq2_) cudaMemset(d_bell_seq2_ + 1, 0, 3 * sizeof(uint32_t));
+@@ -19991,6 +20037,12 @@ void Engine::sync_st(const char* what) {
+     if (st_) ck(cudaStreamSynchronize(cs(st_)), what);
+ }
+ 
++void Engine::sync_ev(void* ev, const char* what) {
++    if (!ev) return;
++    if (bell_pending_) bell_serve();
++    ck(cudaEventSynchronize((cudaEvent_t) ev), what);
++}
++
+ void Engine::sync_stream(const char* what) {
+     OnCard here(device_, split_);
+     sync_st(what);
+@@ -20704,6 +20756,7 @@ void Engine::stage(const Layer& L, const int32_t* experts, int m, void* stream,
+     const int per = (int) (chunk_bytes_ / (step + L.d_bytes));
+     for (int j0 = 0; j0 < m; j0 += per) {
+         const size_t c = (size_t) std::min(per, m - j0);
++        if (bell_pending_) bell_serve();
+         stage_turn_ ^= 1;
+         uint8_t* h = h_stage_[stage_turn_];
+         const cudaEvent_t left = (cudaEvent_t) ev_stage_[stage_turn_];
+@@ -20771,6 +20824,7 @@ void Engine::stage_rest(const Layer& L, const int32_t* experts, const std::vecto
+     const int per = (int) std::max<size_t>(chunk_bytes_ / one, 1);
+     for (size_t i0 = 0; i0 < which.size(); i0 += (size_t) per) {
+         const size_t c = std::min((size_t) per, which.size() - i0);
++        if (bell_pending_) bell_serve();
+         stage_turn_ ^= 1;
+         uint8_t* h = h_stage_[stage_turn_];
+         const Clock::time_point tw = Clock::now();
+@@ -20808,6 +20862,7 @@ GatherPiece* Engine::gather_slot() {
+             e = ev;
+         }
+     }
++    if (bell_pending_) bell_serve();
+     gather_at_ = (gather_at_ + 1) % kRing;
+     ck(cudaEventSynchronize((cudaEvent_t) gather_ev_[gather_at_]), "expert staging");
+     return gather_ring_ + (size_t) gather_at_ * per;
+@@ -22357,6 +22412,7 @@ void Engine::moe_rows(Layer& L, int il, int n) {
+     }
+ 
+     const Clock::time_point t0 = Clock::now();
++    if (bell_pending_) bell_serve();
+     ck(cudaEventSynchronize((cudaEvent_t) ev_), "router");
+     if (ahead && !early && !freeze_experts_) route_ms_ = ms_since(t0);
+     stats_.route_wait_ms += ms_since(t0);
+@@ -23682,7 +23738,7 @@ void Engine::ensure_agg_buffers(int win_rows, int tail_floats) {
+         return;
+     }
+     if ((agg_rows_ > 0 || agg_cpu_rows_ > 0 || agg_work_ != nullptr) && st_)
+-        ck(cudaStreamSynchronize(cs(st_)), "moe_agg realloc");
++        sync_st("moe_agg realloc");
+     free_agg_buffers();
+     try {
+         agg_h_xq_ = (uint8_t*) hmalloc((size_t) want_rows * (size_t) n_embd_ * 2, "moe_agg fp16 inputs");
+@@ -23720,7 +23776,7 @@ void Engine::ensure_agg_cpu_buffer(int win_rows) {
+     const int gran = (opt_.metal_balanced && total_ram > 0 && total_ram <= kMetalSmallRamBytes) ? 1024 : 2048;
+     const int want_rows = std::min(agg_max_window(), std::max(gran, ((win_rows + gran - 1) / gran) * gran));
+     if (agg_cpu_rows_ >= want_rows && agg_h_cpu_ && agg_d_cpu_) return;
+-    if (agg_cpu_rows_ > 0 && st_) ck(cudaStreamSynchronize(cs(st_)), "moe_agg cpu realloc");
++    if (agg_cpu_rows_ > 0 && st_) sync_st("moe_agg cpu realloc");
+     const auto free_cpu_host = [&]() noexcept {
+         if (!agg_h_cpu_) return;
+         const auto it = std::find(host_allocs_.begin(), host_allocs_.end(), (void*) agg_h_cpu_);
+@@ -23785,6 +23841,7 @@ void Engine::moe_rows_agg(Layer& L, int il, int n, int next_moe_il, int mid_toke
+             }
+         });
+     };
++    if (bell_pending_) bell_serve();
+     if (mid_tokens > 0 && mid_tokens < n && ev_agg_mid_) {
+         const Clock::time_point t0 = Clock::now();
+         ck(cudaEventSynchronize((cudaEvent_t) ev_agg_mid_), "router mid");
+@@ -23949,7 +24006,7 @@ void Engine::moe_rows_agg(Layer& L, int il, int n, int next_moe_il, int mid_toke
+             mpp_tg_bytes +
+             256u;
+         if (tab_pos + need_bytes > agg_tab_bytes_) {
+-            ck(cudaStreamSynchronize(cs(st_)), "moe_agg tab flush");
++            sync_st("moe_agg tab flush");
+             tab_pos = 0;
+         }
+         auto [h_sub_tok, d_sub_tok] = alloc_tab.template operator()<int32_t>((size_t) sub_rows);
+@@ -24819,9 +24876,11 @@ void Engine::moe_rows_agg(Layer& L, int il, int n, int next_moe_il, int mid_toke
+ 
+     const auto exec_cached_pass = [&]() -> bool {
+         if (moe_dq_pick.measure) {
++            if (bell_pending_) bell_serve();
+             ck(cudaStreamSynchronize(cs(st_)), "moe_dq_bandit pre-sync");
+             const Clock::time_point t0 = Clock::now();
+             const bool ran = run_cached_pass();
++            if (bell_pending_) bell_serve();
+             ck(cudaStreamSynchronize(cs(st_)), "moe_dq_bandit post-sync");
+             if (ran) {
+                 const double ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+@@ -28337,6 +28396,7 @@ const float* Engine::logits_of_picked(int i) const {
+     ck(cudaMemcpyAsync(dst, wlogits_ + (size_t) i * n_vocab_, (size_t) n_vocab_ * sizeof(float),
+                        cudaMemcpyDeviceToHost, cs(st_)),
+        "logits");
++    // bell_pending_ is false here: step()/eval() served or unwound the doorbell before returning.
+     ck(cudaStreamSynchronize(cs(st_)), "logits");
+     return dst;
+ }
+@@ -28350,6 +28410,7 @@ const float* Engine::logits_picked() const {
+     OnCard here(device_, /*split=*/true);
+     ck(cudaMemcpyAsync(h_logits_, logits_, (size_t) n_vocab_ * sizeof(float), cudaMemcpyDeviceToHost, cs(st_)),
+        "logits");
++    // bell_pending_ is false here: step()/eval() served or unwound the doorbell before returning.
+     ck(cudaStreamSynchronize(cs(st_)), "logits");
+     return h_logits_;
+ }
+@@ -28927,9 +28988,9 @@ void Engine::draft_rows_of(const Row* rows, const int32_t* tokens, int n, Likeli
+         ck(cudaEventCreateWithFlags(&ev, cudaEventDisableTiming), "cudaEventCreate");
+         ev_slot = ev;
+     } else {
+-        ck(cudaEventSynchronize((cudaEvent_t) ev_slot), "embed");
++        sync_ev(ev_slot, "embed");
+     }
+-    if (!can_pp && ev_hr_alt_) ck(cudaEventSynchronize((cudaEvent_t) ev_hr_alt_), "embed");
++    if (!can_pp && ev_hr_alt_) sync_ev(ev_hr_alt_, "embed");
+     float* hr_dst = h_r_ + (slot ? half_hr_rows * e : 0u);
+     long long* hat_dst = h_at_ + (slot ? h_at_stride_ : 0u);
+     for (int i = 0; i < n; ++i) {
+@@ -30934,6 +30995,7 @@ bool Engine::read(const int32_t* tokens, int n, const Mark* marks, int n_marks,
+         }
+     } catch (...) {
+         if (host && !uma_res) cudaStreamSynchronize(cs(rs_));
++        if (bell_pending_) bell_unwind();
+ #if defined(STRATA_GPU_METAL)
+         if (uma_res || agg_read_ok || n_co > 0) cudaStreamSynchronize(cs(st_));
+ #else
+@@ -31657,11 +31719,11 @@ float* Engine::draft_input(const int32_t* tokens, int64_t row, const float* h, i
+         ck(cudaEventCreateWithFlags(&ev, cudaEventDisableTiming), "cudaEventCreate");
+         ev_hr_ = ev;
+     } else {
+-        ck(cudaEventSynchronize((cudaEvent_t) ev_hr_), "embed");
++        sync_ev(ev_hr_, "embed");
+     }
+     const size_t half_hr_rows = ((size_t) rows_ * (size_t) streams()) / 2;
+     if (ev_hr_alt_ && rows > half_hr_rows) {
+-        ck(cudaEventSynchronize((cudaEvent_t) ev_hr_alt_), "embed");
++        sync_ev(ev_hr_alt_, "embed");
+     }
+     // a call's rows on the CPU threads, as embed_rows() makes them: on this thread a prompt's call of 2,048 held the
+     // card up between its draft turns
+diff --git a/engine/src/poly/engine.hpp b/engine/src/poly/engine.hpp
+index 17de7fc..47a3bec 100644
+--- a/engine/src/poly/engine.hpp
++++ b/engine/src/poly/engine.hpp
+@@ -3121,6 +3121,7 @@ protected:
+     bool bell_pending() const noexcept { return bell_pending_; }
+     /// Drain any pending doorbell rings on st_ before synchronizing the compute stream (#419).
+     void sync_st(const char* what);
++    void sync_ev(void* ev, const char* what);
+     // Where a token alone routes on the card (the doorbell), rows the host takes are routed there too (route_card(),
+     // step_ids_): the host's route() need not round the gates like the card's.  The first: whether a token alone is
+     // routed on the card at all; the second: whether layer L is (moe_card() would find its kernels).
+diff --git a/engine/src/poly/moe_grouped.cu b/engine/src/poly/moe_grouped.cu
+index 6313774..34d3630 100644
+--- a/engine/src/poly/moe_grouped.cu
++++ b/engine/src/poly/moe_grouped.cu
+@@ -90,6 +90,19 @@ __device__ __forceinline__ int get_int_b4(const void* x, int i32) {
+     return static_cast<const int*>(x)[i32];
+ }
+ 
++// Four bytes from any byte address, little-endian (IQ4_NL/MXFP4 1-byte-aligned blocks).
++__device__ __forceinline__ int get_int_b1(const void* x, int i32) {
++    const uint8_t* p = static_cast<const uint8_t*>(x) + 4 * i32;
++    const uint32_t v = static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
++                       (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
++    return static_cast<int>(v);
++}
++
++// MXFP4's E8M0 power of two halved, as llama.cpp's ggml_cuda_e8m0_to_fp32(e) * 0.5f (native_mmvq.cu mxfp4_scale).
++__device__ __forceinline__ float moe_mxfp4_scale(uint8_t e) {
++    return __uint_as_float(e == 0 ? 0x00400000u : (static_cast<uint32_t>(e) << 23)) * 0.5f;
++}
++
+ __device__ __forceinline__ float moe_dpp_xor_f(float v, int offset) {
+ #if defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1103__) || \
+     defined(__gfx1150__) || defined(__gfx1151__)
+@@ -267,6 +280,8 @@ template <> struct Fmt<19> { static constexpr int qk = 256, ipb = 8,
+ template <> struct Fmt<21> { static constexpr int qk = 256, ipb = 8,                step = 2; };
+ template <> struct Fmt<22> { static constexpr int qk = 256, ipb = 8,                step = 2; };
+ template <> struct Fmt<23> { static constexpr int qk = 256, ipb = 8,                step = 4; };
++template <> struct Fmt<20> { static constexpr int qk = 32,  ipb = 2,                step = 2; };  // IQ4_NL (VDR 2)
++template <> struct Fmt<39> { static constexpr int qk = 32,  ipb = 2,                step = 2; };  // MXFP4 (VDR 2)
+ template <> struct Fmt<29> { static constexpr int qk = 256, ipb = 8,                step = 1; };
+ 
+ template <int TY> struct Split;
+@@ -536,6 +551,60 @@ template <> struct Split<23> {  // IQ4_XS
+     }
+ };
+ 
++template <> struct Split<20> {  // IQ4_NL (0-ULP match to native_mmvq.cu small_q8_dot(IQ4NLBlock))
++    struct W { int2 v[2]; float dw; };
++    __device__ static W load(const void* __restrict__ vbq, int kbx, int iqs, const uint32_t* __restrict__ = nullptr) {
++        const block_iq4_nl* b = static_cast<const block_iq4_nl*>(vbq) + kbx;
++        W r;
++#pragma unroll
++        for (int i = 0; i < 2; ++i) r.v[i] = get_int_from_table_16(get_int_b2(b->qs, iqs + i), kvalues_iq4nl);
++        r.dw = __half2float(b->d);
++        return r;
++    }
++    __device__ static float apply(const W& r, const block_q8_1* __restrict__ bq8_1, int iqs) {
++        const int* q8 = reinterpret_cast<const int*>(bq8_1->qs) + iqs;
++        int sumi = 0;
++#pragma unroll
++        for (int i = 0; i < 2; ++i) {
++            sumi = STRATA_DP4A(r.v[i].x, q8[i], sumi);
++            sumi = STRATA_DP4A(r.v[i].y, q8[i + 4], sumi);
++        }
++        const float d = r.dw * __low2float(bq8_1->ds);
++#if defined(__HIPCC__)
++        return d * sumi;
++#else
++        return __fmul_rn(d, static_cast<float>(sumi));
++#endif
++    }
++};
++
++template <> struct Split<39> {  // MXFP4 (0-ULP match to native_mmvq.cu small_q8_dot(MXFP4Block))
++    struct W { int2 v[2]; float dw; };
++    __device__ static W load(const void* __restrict__ vbq, int kbx, int iqs, const uint32_t* __restrict__ = nullptr) {
++        const uint8_t* b = static_cast<const uint8_t*>(vbq) + static_cast<size_t>(kbx) * sizeof(block_mxfp4);
++        W r;
++#pragma unroll
++        for (int i = 0; i < 2; ++i) r.v[i] = get_int_from_table_16(get_int_b1(b + 1, iqs + i), kvalues_mxfp4);
++        r.dw = moe_mxfp4_scale(b[0]);
++        return r;
++    }
++    __device__ static float apply(const W& r, const block_q8_1* __restrict__ bq8_1, int iqs) {
++        const int* q8 = reinterpret_cast<const int*>(bq8_1->qs) + iqs;
++        int sumi = 0;
++#pragma unroll
++        for (int i = 0; i < 2; ++i) {
++            sumi = STRATA_DP4A(r.v[i].x, q8[i], sumi);
++            sumi = STRATA_DP4A(r.v[i].y, q8[i + 4], sumi);
++        }
++        const float d = r.dw * __low2float(bq8_1->ds);
++#if defined(__HIPCC__)
++        return d * sumi;
++#else
++        return __fmul_rn(d, static_cast<float>(sumi));
++#endif
++    }
++};
++
+ template <> struct Split<8> {  // Q8_0
+     struct W { int q[VDR_Q8_0]; float d; };
+     __device__ static W load(const void* __restrict__ vbq, int kbx, int iqs, const uint32_t* __restrict__ = nullptr) {
+@@ -839,7 +908,7 @@ __global__ void __launch_bounds__(NT)
+ poly_gu_fused_kernel(const void* const* table_, const int32_t* ids_, const PolyMoeGroups* grp_,
+                      size_t up_off, size_t gu_row, const block_q8_1* xq_, block_q8_1* hq_,
+                      const float* gate_scale_, const float* up_scale_,
+-                     float limit, int rr, int n_used, int n_embd, int n_ff) {
++                     float limit, bool gelu, int rr, int n_used, int n_embd, int n_ff) {
+     pdl_trigger();
+     pdl_wait();
+     const void* const* STRATA_PDL_RESTRICT table = table_;
+@@ -1019,9 +1088,18 @@ poly_gu_fused_kernel(const void* const* table_, const int32_t* ids_, const PolyM
+ 
+         __syncthreads();
+         if (warp < cn) {
+-            const float gg = fminf(res[warp][lane] * s_gate, limit);
+-            const float uu = fminf(fmaxf(res[warp][32 + lane] * s_up, -limit), limit);
+-            const float xi = gg / (1.0f + expf(-gg)) * uu;
++            const float g_raw = res[warp][lane] * s_gate;
++            const float u_raw = res[warp][32 + lane] * s_up;
++            float xi;
++            if (gelu) {
++                // GeGLU (Gemma 4): the tanh form of GELU that kernels.cu gelu() computes, no clamp.
++                const float act = 0.5f * g_raw * (1.0f + tanhf(0.79788456080286535587989211986876f * g_raw * (1.0f + 0.044715f * g_raw * g_raw)));
++                xi = act * u_raw;
++            } else {
++                const float gg = fminf(g_raw, limit);
++                const float uu = fminf(fmaxf(u_raw, -limit), limit);
++                xi = gg / (1.0f + expf(-gg)) * uu;
++            }
+             float amax = fabsf(xi), sum = xi;
+ #pragma unroll
+             for (int o = 16; o > 0; o >>= 1) {
+@@ -1272,7 +1350,7 @@ poly_down_lds_kernel(const void* const* table_, const int32_t* ids_, const PolyM
+ bool fmt_ok(int t) noexcept {
+     switch (t) {
+         case 8: case 10: case 11: case 12: case 13: case 14:
+-        case 16: case 17: case 18: case 19: case 21: case 22: case 23: case 29:
++        case 16: case 17: case 18: case 19: case 20: case 21: case 22: case 23: case 29: case 39:
+             return true;
+         default:
+             return false;
+@@ -1280,12 +1358,14 @@ bool fmt_ok(int t) noexcept {
+ }
+ 
+ int fmt_qk(int t) noexcept {
+-    return t == 8 ? 32 : 256;
++    return (t == 8 || t == 20 || t == 39) ? 32 : 256;
+ }
+ 
+ size_t fmt_row_bytes(int t, int n_in) noexcept {
+     switch (t) {
+         case 8:  return static_cast<size_t>(n_in / 32)  * sizeof(block_q8_0);
++        case 20: return static_cast<size_t>(n_in / 32)  * sizeof(block_iq4_nl);
++        case 39: return static_cast<size_t>(n_in / 32)  * sizeof(block_mxfp4);
+         case 10: return static_cast<size_t>(n_in / 256) * sizeof(block_q2_K);
+         case 11: return static_cast<size_t>(n_in / 256) * sizeof(block_q3_K);
+         case 12: return static_cast<size_t>(n_in / 256) * sizeof(block_q4_K);
+@@ -1334,16 +1414,16 @@ void launch_gu(int gu_type, dim3 grid, size_t sh, cudaStream_t s,
+                const void* const* table, const int32_t* ids, const PolyMoeGroups* grp,
+                size_t up_off, size_t gu_row, const block_q8_1* xq, block_q8_1* hq,
+                const float* gate_scale, const float* up_scale,
+-               float limit, int rr, int n_used, int n_embd, int n_ff) {
++               float limit, bool gelu, int rr, int n_used, int n_embd, int n_ff) {
+ #define POLY_GU_CASE(T)                                                                                               \
+     case T:                                                                                                           \
+         launch_pdl(poly_gu_fused_kernel<T, NT, MAX_CN>, grid, dim3(NT), sh, s, table, ids, grp, up_off, gu_row, xq,   \
+-                   hq, gate_scale, up_scale, limit, rr, n_used, n_embd, n_ff);                                        \
++                   hq, gate_scale, up_scale, limit, gelu, rr, n_used, n_embd, n_ff);                                  \
+         break;
+     switch (gu_type) {
+         POLY_GU_CASE(8)  POLY_GU_CASE(10) POLY_GU_CASE(11) POLY_GU_CASE(12) POLY_GU_CASE(13) POLY_GU_CASE(14)
+-        POLY_GU_CASE(16) POLY_GU_CASE(17) POLY_GU_CASE(18) POLY_GU_CASE(19) POLY_GU_CASE(21) POLY_GU_CASE(22)
+-        POLY_GU_CASE(23) POLY_GU_CASE(29)
++        POLY_GU_CASE(16) POLY_GU_CASE(17) POLY_GU_CASE(18) POLY_GU_CASE(19) POLY_GU_CASE(20) POLY_GU_CASE(21)
++        POLY_GU_CASE(22) POLY_GU_CASE(23) POLY_GU_CASE(29) POLY_GU_CASE(39)
+         default: break;
+     }
+ #undef POLY_GU_CASE
+@@ -1361,8 +1441,8 @@ void launch_down(int d_type, dim3 grid, size_t sh, cudaStream_t s,
+         break;
+     switch (d_type) {
+         POLY_DN_CASE(8)  POLY_DN_CASE(10) POLY_DN_CASE(11) POLY_DN_CASE(12) POLY_DN_CASE(13) POLY_DN_CASE(14)
+-        POLY_DN_CASE(16) POLY_DN_CASE(17) POLY_DN_CASE(18) POLY_DN_CASE(19) POLY_DN_CASE(21) POLY_DN_CASE(22)
+-        POLY_DN_CASE(23) POLY_DN_CASE(29)
++        POLY_DN_CASE(16) POLY_DN_CASE(17) POLY_DN_CASE(18) POLY_DN_CASE(19) POLY_DN_CASE(20) POLY_DN_CASE(21)
++        POLY_DN_CASE(22) POLY_DN_CASE(23) POLY_DN_CASE(29) POLY_DN_CASE(39)
+         default: break;
+     }
+ #undef POLY_DN_CASE
+@@ -1443,7 +1523,7 @@ bool poly_moe_fused_run(int gu_type, int d_type, const PolyMoeFusedArgs& a, void
+     if (nt512) {
+         launch_gu<512, kLdsNt>(gu_type, grid_gu, sh_gu, s, a.table, a.ids, grp, up_off, gu_row,
+                                static_cast<const block_q8_1*>(a.xq), static_cast<block_q8_1*>(a.hq),
+-                               a.gate_scale, a.up_scale, a.clamp_limit, rr, a.n_used, a.n_embd, a.n_ff);
++                               a.gate_scale, a.up_scale, a.clamp_limit, a.gelu, rr, a.n_used, a.n_embd, a.n_ff);
+         check_launch("poly_gu_fused_kernel<512>");
+         launch_down<512, kLdsNt>(d_type, grid_dn, sh_dn, s, a.table, a.ids, grp, a.down_off, d_row,
+                                  static_cast<const block_q8_1*>(a.hq), a.out, rr, a.n_ff, a.n_embd);
+@@ -1456,7 +1536,7 @@ bool poly_moe_fused_run(int gu_type, int d_type, const PolyMoeFusedArgs& a, void
+     if (chunk_nt == 1) {
+         launch_gu<256, 1>(gu_type, grid_gu, sh_gu, s, a.table, a.ids, grp, up_off, gu_row,
+                           static_cast<const block_q8_1*>(a.xq), static_cast<block_q8_1*>(a.hq),
+-                          a.gate_scale, a.up_scale, a.clamp_limit, rr, a.n_used, a.n_embd, a.n_ff);
++                          a.gate_scale, a.up_scale, a.clamp_limit, a.gelu, rr, a.n_used, a.n_embd, a.n_ff);
+         check_launch("poly_gu_fused_kernel<256,1>");
+         launch_down<256, 1>(d_type, grid_dn, sh_dn, s, a.table, a.ids, grp, a.down_off, d_row,
+                             static_cast<const block_q8_1*>(a.hq), a.out, rr, a.n_ff, a.n_embd);
+@@ -1464,7 +1544,7 @@ bool poly_moe_fused_run(int gu_type, int d_type, const PolyMoeFusedArgs& a, void
+     } else if (chunk_nt == 4) {
+         launch_gu<256, 4>(gu_type, grid_gu, sh_gu, s, a.table, a.ids, grp, up_off, gu_row,
+                           static_cast<const block_q8_1*>(a.xq), static_cast<block_q8_1*>(a.hq),
+-                          a.gate_scale, a.up_scale, a.clamp_limit, rr, a.n_used, a.n_embd, a.n_ff);
++                          a.gate_scale, a.up_scale, a.clamp_limit, a.gelu, rr, a.n_used, a.n_embd, a.n_ff);
+         check_launch("poly_gu_fused_kernel<256,4>");
+         launch_down<256, 4>(d_type, grid_dn, sh_dn, s, a.table, a.ids, grp, a.down_off, d_row,
+                             static_cast<const block_q8_1*>(a.hq), a.out, rr, a.n_ff, a.n_embd);
+@@ -1472,7 +1552,7 @@ bool poly_moe_fused_run(int gu_type, int d_type, const PolyMoeFusedArgs& a, void
+     } else {
+         launch_gu<256, kLdsNt>(gu_type, grid_gu, sh_gu, s, a.table, a.ids, grp, up_off, gu_row,
+                                static_cast<const block_q8_1*>(a.xq), static_cast<block_q8_1*>(a.hq),
+-                               a.gate_scale, a.up_scale, a.clamp_limit, rr, a.n_used, a.n_embd, a.n_ff);
++                               a.gate_scale, a.up_scale, a.clamp_limit, a.gelu, rr, a.n_used, a.n_embd, a.n_ff);
+         check_launch("poly_gu_fused_kernel<256,8>");
+         launch_down<256, kLdsNt>(d_type, grid_dn, sh_dn, s, a.table, a.ids, grp, a.down_off, d_row,
+                                  static_cast<const block_q8_1*>(a.hq), a.out, rr, a.n_ff, a.n_embd);
+diff --git a/engine/src/poly/moe_grouped.hpp b/engine/src/poly/moe_grouped.hpp
+index 4259c1c..378cfa4 100644
+--- a/engine/src/poly/moe_grouped.hpp
++++ b/engine/src/poly/moe_grouped.hpp
+@@ -28,6 +28,7 @@ struct PolyMoeFusedArgs {
+     const float* gate_scale = nullptr;   ///< optional per-expert gate scales [n_expert]
+     const float* up_scale = nullptr;     ///< optional per-expert up scales [n_expert]
+     float clamp_limit = 0.0f;            ///< SwiGLU clamp limit (+inf for unclamped)
++    bool gelu = false;                   ///< true = GeGLU (Gemma 4), false = SwiGLU
+     int n_tok = 0;                       ///< tokens n >= 1
+     int n_used = 0;                      ///< routed experts per token
+     int n_embd = 0;                      ///< hidden width (<= 4096)
+diff --git a/engine/src/poly/moe_grouped_test.cu b/engine/src/poly/moe_grouped_test.cu
+index 03adcb3..fdebe25 100644
+--- a/engine/src/poly/moe_grouped_test.cu
++++ b/engine/src/poly/moe_grouped_test.cu
+@@ -57,7 +57,7 @@ std::vector<float> download(const float* d, size_t n) {
+ 
+ // Fill random quantized weight matrix with valid small FP16 scales so outputs stay well-conditioned and finite.
+ std::vector<uint8_t> make_random_weights(int type, int n_in, int n_out, std::mt19937& rng) {
+-    const int qk = (type == 8) ? 32 : 256;
++    const int qk = (type == 8 || type == 20 || type == 39) ? 32 : 256;
+     const size_t blk = k::native_mmvq_weight_bytes(type, qk, 1);
+     const size_t total = k::native_mmvq_weight_bytes(type, n_in, n_out);
+     std::uniform_int_distribution<int> byte_dist(0, 255);
+@@ -82,8 +82,12 @@ std::vector<uint8_t> make_random_weights(int type, int n_in, int n_out, std::mt1
+             case 21:  // IQ3_S: d at 0
+             case 22:  // IQ2_S: d at 0
+             case 23:  // IQ4_XS: d at 0
++            case 20:  // IQ4_NL: d at 0
+                 put_half(ptr, scale_dist(rng));
+                 break;
++            case 39:  // MXFP4: E8M0 exponent at byte 0 (scale = 2^(e-128); keep near scale_dist)
++                ptr[0] = static_cast<uint8_t>((b % 17 == 0) ? 0 : (118 + (rng() & 3)));
++                break;
+             case 10:  // Q2_K: dm (half2) at offset 80 (scales[16] + qs[64])
+                 put_half(ptr + 80, scale_dist(rng));
+                 put_half(ptr + 82, scale_dist(rng));
+@@ -118,7 +122,7 @@ std::vector<uint8_t> make_random_weights(int type, int n_in, int n_out, std::mt1
+ }
+ 
+ bool is_iq_exact_type(int t) {
+-    return t == 12 || t == 13 || t == 16 || t == 17 || t == 18 || t == 19 || t == 21 || t == 22 || t == 23 || t == 29;
++    return t == 12 || t == 13 || t == 16 || t == 17 || t == 18 || t == 19 || t == 20 || t == 21 || t == 22 || t == 23 || t == 29 || t == 39;
+ }
+ 
+ void check_compare(const std::string& label, const std::vector<float>& ref, const std::vector<float>& got,
+@@ -163,9 +167,27 @@ struct FormatCase {
+     const char* name;
+ };
+ 
++// Reference activation rows for the gelu cases: gate/up scales, GeGLU (kernels.cu gelu() formula, no SwiGLU clamp),
++// then native_quantize_q8_1 on the float result (matching kernels.cu geglu_rows_kernel).
++__global__ void ref_act_rows_kernel(const float* __restrict__ gate_up, float* __restrict__ out, int n,
++                                    float limit, const float* __restrict__ gs, const float* __restrict__ us,
++                                    const int32_t* __restrict__ ids) {
++    (void)limit;
++    const int i = blockIdx.x * blockDim.x + threadIdx.x;
++    if (i >= n) return;
++    const int row = blockIdx.y;
++    const float* r = gate_up + static_cast<size_t>(row) * 2 * n;
++    const float sg = gs ? gs[ids[row]] : 1.0f;
++    const float su = us ? us[ids[row]] : 1.0f;
++    const float g_raw = r[i] * sg;
++    const float u_raw = r[n + i] * su;
++    const float act = 0.5f * g_raw * (1.0f + tanhf(0.79788456080286535587989211986876f * g_raw * (1.0f + 0.044715f * g_raw * g_raw)));
++    out[static_cast<size_t>(row) * n + i] = act * u_raw;
++}
++
+ void run_case(const FormatCase& fc, int n_embd, int n_ff, int n_expert, int n_used,
+               const std::vector<int>& ns, float clamp_limit, bool with_scales,
+-              std::mt19937& rng, cudaStream_t st) {
++              std::mt19937& rng, cudaStream_t st, bool gelu = false) {
+     const size_t gu_bytes = k::native_mmvq_weight_bytes(fc.gu_type, n_embd, n_ff);
+     const size_t gu2 = 2 * gu_bytes;
+     const size_t d_bytes = k::native_mmvq_weight_bytes(fc.d_type, n_ff, n_embd);
+@@ -212,6 +234,7 @@ void run_case(const FormatCase& fc, int n_embd, int n_ff, int n_expert, int n_us
+     void* d_hq_got = nullptr;
+     void* d_grp = nullptr;
+     float* d_g = nullptr;
++    float* d_h_ref = nullptr;
+     float* d_out_ref = nullptr;
+     float* d_out_got = nullptr;
+     ck(cudaMalloc(&d_xq, static_cast<size_t>(max_n) * xq_row), "xq");
+@@ -219,6 +242,7 @@ void run_case(const FormatCase& fc, int n_embd, int n_ff, int n_expert, int n_us
+     ck(cudaMalloc(&d_hq_got, static_cast<size_t>(max_rr) * hq_row), "hq_got");
+     ck(cudaMalloc(&d_grp, std::max(k::kMmvqIdsGroupBytes, p::kPolyMoeGroupBytes)), "grp");
+     ck(cudaMalloc(&d_g, static_cast<size_t>(max_rr) * 2 * n_ff * sizeof(float)), "g");
++    if (gelu) ck(cudaMalloc(&d_h_ref, static_cast<size_t>(max_rr) * n_ff * sizeof(float)), "h_ref");
+     ck(cudaMalloc(&d_out_ref, static_cast<size_t>(max_rr) * n_embd * sizeof(float)), "out_ref");
+     ck(cudaMalloc(&d_out_got, static_cast<size_t>(max_rr) * n_embd * sizeof(float)), "out_got");
+ 
+@@ -241,7 +265,14 @@ void run_case(const FormatCase& fc, int n_embd, int n_ff, int n_expert, int n_us
+                           false, nullptr, false};
+         k::native_mmvq_ids(fc.gu_type, gu_ref, rr, n_embd, 2 * n_ff, st);
+         p::ExpertScales es{d_gs, d_us, d_ids};
+-        p::swiglu_clamp_q8_rows(d_g, d_hq_ref, n_ff, rr, clamp_limit, st, &es);
++        if (gelu) {
++            ref_act_rows_kernel<<<dim3((n_ff + 255) / 256, rr), 256, 0, st>>>(d_g, d_h_ref, n_ff, clamp_limit,
++                                                                             d_gs, d_us, d_ids);
++            ck(cudaGetLastError(), "ref_act_rows");
++            k::native_quantize_q8_1(d_h_ref, d_hq_ref, n_ff * rr, 1, st);
++        } else {
++            p::swiglu_clamp_q8_rows(d_g, d_hq_ref, n_ff, rr, clamp_limit, st, &es);
++        }
+         k::MmvqIds dn_ref{d_table, d_ids, gu2, d_hq_ref, hq_row, 1, d_out_ref, static_cast<size_t>(n_embd),
+                           false, nullptr, false};
+         k::native_mmvq_ids(fc.d_type, dn_ref, rr, n_ff, n_embd, st);
+@@ -260,6 +291,7 @@ void run_case(const FormatCase& fc, int n_embd, int n_ff, int n_expert, int n_us
+         fa.gate_scale = d_gs;
+         fa.up_scale = d_us;
+         fa.clamp_limit = clamp_limit;
++        fa.gelu = gelu;
+         fa.n_tok = n;
+         fa.n_used = n_used;
+         fa.n_embd = n_embd;
+@@ -315,6 +347,7 @@ void run_case(const FormatCase& fc, int n_embd, int n_ff, int n_expert, int n_us
+     cudaFree(d_hq_got);
+     cudaFree(d_grp);
+     cudaFree(d_g);
++    if (d_h_ref) cudaFree(d_h_ref);
+     cudaFree(d_out_ref);
+     cudaFree(d_out_got);
+ }
+@@ -455,6 +488,13 @@ int main(int argc, char** argv) {
+     // High-concurrency dedup test (rr = 128 and 256 -> poly_moe_group_kernel<256> and kLdsNt=8).
+     run_case({12, 14, "Q4_K+Q6_K(hi-conc)"}, 2048, 512, 16, 8, {16, 32}, inf, false, rng, st);
+     run_case({13, 13, "Q5_K(hi-conc)"},      2048, 512, 16, 8, {16, 32}, inf, false, rng, st);
++    // Gemma 4 26B MoE shapes: n_embd=2816 (11 x 256), n_ff=704 (22 x 32), GeGLU, limit=+inf.
++    run_case({18, 20, "IQ3_XXS+IQ4_NL(gemma4)"}, 2816, 704, 16, 8, {1, 2, 4, 8}, inf, false, rng, st, true);
++    run_case({18, 39, "IQ3_XXS+MXFP4(gemma4)"},  2816, 704, 16, 8, {1, 2, 4, 8}, inf, false, rng, st, true);
++    run_case({22, 20, "IQ2_S+IQ4_NL(gemma4)"},   2816, 704, 12, 8, {1, 4},       inf, false, rng, st, true);
++    // Finite clamp + per-expert scales + GeGLU on IQ4_NL and MXFP4.
++    run_case({20, 20, "IQ4_NL(clamp+sc+gelu)"},  512, 256, 6, 4, {1, 4}, 7.0f, true, rng, st, true);
++    run_case({39, 39, "MXFP4(clamp+sc+gelu)"},   512, 256, 6, 4, {1, 4}, 7.0f, true, rng, st, true);
+ 
+     if (bench) {
+         const FormatCase kBench[] = {
+diff --git a/engine/src/poly/qwen4.cpp b/engine/src/poly/qwen4.cpp
+index 1edb25b..8be53ad 100644
+--- a/engine/src/poly/qwen4.cpp
++++ b/engine/src/poly/qwen4.cpp
+@@ -4050,7 +4050,7 @@ bool Qwen4::gr_no_xn(const GrWeights& w) const {
+ void Qwen4::prepare_ple(const int32_t* tokens, int n, bool async_stream, bool direct_metal, bool upload_gpu) {
+     if (!has_ple_ || !runs(ple_layer_) || n <= 0) return;
+     if (ple_inflight_) {
+-        ck(cudaEventSynchronize((cudaEvent_t) ev_ple_), "ple sync");
++        sync_ev(ev_ple_, "ple sync");
+         ple_inflight_ = false;
+     }
+ 
+@@ -4062,7 +4062,7 @@ void Qwen4::prepare_ple(const int32_t* tokens, int n, bool async_stream, bool di
+         int32_t* direct_ctx =
+             (direct_metal && n < kStageRows && !async_stream) ? static_cast<int32_t*>(gpu::host_view(d_ple_ctx_)) : nullptr;
+         if (!direct_ctx && ple_inflight_) {
+-            ck(cudaEventSynchronize((cudaEvent_t) ev_ple_), "ple ctx sync");
++            sync_ev(ev_ple_, "ple ctx sync");
+             ple_inflight_ = false;
+         }
+         int32_t* ctx_dst = direct_ctx ? direct_ctx : h_ple_ctx_;
+@@ -14375,7 +14375,7 @@ void Qwen4::draft_input_q4(const int32_t* tokens, int64_t row, const float* h, i
+                     ck(cudaEventCreateWithFlags(&ev, cudaEventDisableTiming), "cudaEventCreate");
+                     ev_hr_ = ev;
+                 } else {
+-                    ck(cudaEventSynchronize((cudaEvent_t) ev_hr_), "embed");
++                    sync_ev(ev_hr_, "embed");
+                 }
+                 std::memcpy(h_tok_ids_, tokens, (size_t) n * sizeof(int32_t));
+                 if (n < kStageRows) copy2(h_tok_ids_, d_tok_ids_, n, nullptr, nullptr, 0, st_);
+@@ -14411,11 +14411,11 @@ void Qwen4::draft_input_q4(const int32_t* tokens, int64_t row, const float* h, i
+             ck(cudaEventCreateWithFlags(&ev, cudaEventDisableTiming), "cudaEventCreate");
+             ev_hr_ = ev;
+         } else {
+-            ck(cudaEventSynchronize((cudaEvent_t) ev_hr_), "embed");
++            sync_ev(ev_hr_, "embed");
+         }
+         const size_t half_hr_rows = ((size_t) rows_ * (size_t) streams()) / 2;
+         if (ev_hr_alt_ && (size_t) n > half_hr_rows) {
+-            ck(cudaEventSynchronize((cudaEvent_t) ev_hr_alt_), "embed");
++            sync_ev(ev_hr_alt_, "embed");
+         }
+         const auto one = [&](int t) { input(tokens[t], row + t, h_r_ + (size_t) t * e); };
+         if (n >= 64 && workers_) {
+@@ -14705,7 +14705,7 @@ bool Qwen4::try_mtp_chain_draft(int32_t token, int i, float* prob, int32_t* out_
+     if (!tok_hv || !blk_hv || !at_hv) return false;
+ 
+     // Synchronize any preceding async draft_rows() work before mutating UMA staging buffers.
+-    ck(cudaStreamSynchronize(cs(st_)), "mtp chain prep");
++    sync_st("mtp chain prep");
+     tok_hv[0] = token;
+     for (int j = 0; j < max_room; ++j) {
+         at_hv[2 * j] = pos_ + j;
+@@ -14792,7 +14792,7 @@ bool Qwen4::try_mtp_chain_draft(int32_t token, int i, float* prob, int32_t* out_
+ 
+     on_graph_launch();
+     launch_graph(g, "mtp chain graph");
+-    ck(cudaStreamSynchronize(cs(st_)), "mtp chain");
++    sync_st("mtp chain");
+     for (int j = 0; j < max_room; ++j) h_block_[j] = blk_hv[j];
+     block_n_ = max_room;
+     mtp_chain_n_ = max_room;
+@@ -14862,9 +14862,9 @@ void Qwen4::draft_rows_of(const Row* rows, const int32_t* tokens, int n, Likelie
+             ck(cudaEventCreateWithFlags(&ev, cudaEventDisableTiming), "cudaEventCreate");
+             ev_slot = ev;
+         } else {
+-            ck(cudaEventSynchronize((cudaEvent_t) ev_slot), "embed");
++            sync_ev(ev_slot, "embed");
+         }
+-        if (!can_pp && ev_hr_alt_) ck(cudaEventSynchronize((cudaEvent_t) ev_hr_alt_), "embed");
++        if (!can_pp && ev_hr_alt_) sync_ev(ev_hr_alt_, "embed");
+         float* hr_dst = h_r_ + (slot ? half_hr_rows * e : 0u);
+         long long* hat_dst = h_at_ + (slot ? h_at_stride_ : 0u);
+ 
